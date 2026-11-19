@@ -24,7 +24,9 @@ function that can do nothing else. Since 0.3.0 it asks Google for `gmail.modify`
   loads nothing from the web; **Original | Reader** above the mail switches to the reading layout,
   and the choice is remembered per sender (see "The thread view").
 - **Mark read / Mark unread** (0.3.0): a button on each row; opening a thread leaves it unread
-  unless you turn on `markReadOnOpen` (then it is marked read, as Gmail does).
+  unless you turn on `markReadOnOpen` (then it is marked read, as Gmail does). In the thread's
+  overlay toolbar, Mark read closes the overlay unless you turned off Inbox's "Close the item after
+  Mark read or Done" and opened the thread from Inbox; Mark unread keeps it open.
 - **Jira mail** (0.2.0, with the [Jira plugin](https://github.com/BronOS/cc-cockpit-jira) enabled in
   the project): a mail from Jira gets triage hints from the issue's real status, and opening it shows
   the issue beside the mail (see "Jira mail").

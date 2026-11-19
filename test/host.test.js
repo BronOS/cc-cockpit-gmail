@@ -862,6 +862,34 @@ test('overlay buttons: a ctx without the member still activates and opens a thre
   await h.stop()
 })
 
+test('overlay buttons: Mark read closes the overlay unless its data says closeOnAction: false; Mark unread never closes', async () => {
+  const { ctx, h } = await signedIn()
+  const provider = ctx.buttonProviders[0].provider
+  const info = (id, extra = {}, opener = 'bronos.gmail') => ({ type: { name: 'inbox-item', data: { source: 'bronos.gmail', id, ...extra } }, title: 't', opener })
+  // Off (Inbox asked for the open with its setting off): Mark read stays.
+  const [kept] = await provider(info(T.t1, { closeOnAction: false }))
+  assert.equal(kept.id, 'markRead')
+  assert.equal(await kept.run(), undefined)
+  // Mark unread: a "look again later" action, never closes (default on included).
+  const [unread] = await provider(info(T.t1))
+  assert.equal(unread.id, 'markUnread')
+  assert.equal(await unread.run(), undefined)
+  // On, the default (no field: an older Inbox, or an open from this panel); junk is not false.
+  for (const extra of [{}, { closeOnAction: 'false' }]) {
+    const [b] = await provider(info(T.t1, extra))
+    assert.equal(b.id, 'markRead')
+    assert.deepEqual(await b.run(), { close: true }, JSON.stringify(extra))
+    const [u] = await provider(info(T.t1))
+    assert.equal(u.id, 'markUnread')
+    assert.equal(await u.run(), undefined)
+  }
+  // The reviewer we hand the item to opened it: the same rule.
+  ctx.services.provider = (name) => (name === 'reviewer' ? 'cockpit.reviewer' : null)
+  const [viaReviewer] = await provider(info(T.t1, { closeOnAction: false }, 'cockpit.reviewer'))
+  assert.equal(await viaReviewer.run(), undefined)
+  await h.stop()
+})
+
 test('overlay buttons: a failed Mark read (a Gmail error) shows in the notice and throws, not silent', async () => {
   const { ctx, h } = await signedIn({ gmail: { fail: { [`modify:${T.t1}`]: 500 } } })
   const provider = ctx.buttonProviders[0].provider

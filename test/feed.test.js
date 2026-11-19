@@ -377,6 +377,50 @@ test('act open: the thread opens the way a row click does (the plugin\'s reader 
   await b.h.stop()
 })
 
+test('act open with Inbox\'s closeOnAction: false marks the overlay\'s data; true, junk or none leave it out', async () => {
+  const b = await signedIn()
+  const typeOf = async (...opts) => {
+    const n = b.ctx.overlays.length
+    assert.deepEqual(await b.feed.act(T.t2, 'open', ...opts), { ok: true })
+    await until(() => b.ctx.overlays.length > n)
+    return b.ctx.overlays[n].spec.type
+  }
+  assert.deepEqual(await typeOf({ closeOnAction: false }), { name: 'inbox-item', data: { source: 'bronos.gmail', id: T.t2, closeOnAction: false } })
+  for (const opts of [[], [{ closeOnAction: true }], [{ closeOnAction: 'false' }], [null], ['no']]) {
+    assert.deepEqual(await typeOf(...opts), { name: 'inbox-item', data: { source: 'bronos.gmail', id: T.t2 } }, JSON.stringify(opts))
+  }
+  await b.h.writesIdle()
+  await b.h.stop()
+})
+
+test('act open with closeOnAction: false through the reviewer: prepare, annotate and Try again all carry it', async () => {
+  const order = []
+  const reviewer = {
+    features: async () => ['prepare', 'fail'],
+    prepare: async (s) => (order.push(['prepare', s.type]), { opened: true }),
+    cancel: async () => ({ closed: true }),
+    fail: async () => ({ failed: true }),
+    annotate: async (s) => (order.push(['annotate', s.type]), { opened: true }),
+  }
+  let down = false
+  const routes = (u) => {
+    if (down && u.pathname.includes(`/threads/${T.t2}`)) throw new TypeError('fetch failed')
+    return null
+  }
+  const b = await signedIn({ reviewer, gmail: { routes } })
+  down = true
+  const kept = { name: 'inbox-item', data: { source: 'bronos.gmail', id: T.t2, closeOnAction: false } }
+  assert.deepEqual(await b.feed.act(T.t2, 'open', { closeOnAction: false }), { ok: true })
+  await until(() => b.h.S.notice && b.h.S.notice.kind === 'error')
+  assert.deepEqual(order, [['prepare', kept]])
+  down = false
+  await b.ctx.serviceEvent('reviewer', 'action', { key: `gmail:${T.t2}`, id: 'retry', caller: 'bronos.gmail' })
+  await until(() => order.length === 3)
+  assert.deepEqual(order.slice(1), [['prepare', kept], ['annotate', kept]], 'Try again opens the way the first open did')
+  await b.h.writesIdle()
+  await b.h.stop()
+})
+
 test('act open settles once the reader is up, not when the person closes it; a later failure is a notice', async () => {
   // The read of T.t1 is slow: it fails after the reader counted as up (OVERLAY_SETTLE_MS).
   let slow = false
