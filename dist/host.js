@@ -71,6 +71,9 @@ const JIRA_LOOKUP_WAIT_MS = 4000
 const JIRA_VIEW_WAIT_MS = 15000
 const JIRA_DOC = { maxHtmlBytes: 800000, maxImages: 7, maxImageChars: 3.5 * 1024 * 1024, waitMs: 8000 }
 const JIRA_COMPANION_DOC = { ...JIRA_DOC, maxHtmlBytes: 2000000 }
+// Overlay buttons that close the item's overlay once they worked (Inbox's "Close the item after Mark read
+// or Done", on unless the overlay's data says `closeOnAction: false`). Mark unread stays open.
+const CLOSING_ACTIONS = new Set(['markRead'])
 // How long an open waits for the reviewer's features() (a host-local call; a provider still
 // activating makes it wait).
 const FEATURES_WAIT_MS = 2000
@@ -1035,19 +1038,24 @@ function start(ctx, io = {}) {
    * filled view at the end. Called earlier, a failed read reached only this panel's notice while
    * the person clicked in Inbox, and Inbox ended the item's "back" mark for an open never seen.
    */
-  async function openThread(id, onStarted) {
+  async function openThread(id, onStarted, keep = false) {
     const shown = () => {
       if (onStarted) onStarted()
     }
-    const pre = await prepareView(id)
+    // One type for the whole open (prepare, our reader page, annotate): `keep` (Inbox's "Close the item
+    // after Mark read or Done" off) goes in its data, where the buttons read it.
+    const type = overlayType(id, keep)
+    const pre = await prepareView(id, type)
+    // A retry from the error page opens again the same way (failView keeps it).
+    if (pre) pre.keep = keep
     // Without the reviewer our own reader page is the overlay, so it is up before the thread is read
     // (`ready: 'manual'`: its loader stays until the page has drawn the mail).
-    const early = pre || annotateOn() ? null : startReader(id, (viewKeyOf(id) || {}).title)
+    const early = pre || annotateOn() ? null : startReader(id, (viewKeyOf(id) || {}).title, type)
     // Our page counts once main did not refuse it (a refused one fails the open in plainReader).
     if (pre) shown()
     else if (early) void early.refusal.then((e) => e || shown())
     try {
-      await showThread(id, pre, early, shown)
+      await showThread(id, pre, early, shown, type)
     } finally {
       // A loader turned into the read's error page (failView) stays: it is the person's to close.
       if (pre && !pre.failed) await cancelView(pre)
@@ -1055,7 +1063,8 @@ function start(ctx, io = {}) {
     }
   }
 
-  // Threads whose reviewer loader shows a failed read with Try again (failView): key -> row id.
+  // Threads whose reviewer loader shows a failed read with Try again (failView): key -> { id, keep } (the
+  // row id, and openThread's `keep`, so Try again closes or not as the first open would have).
   const failedViews = new Map()
 
   /**
@@ -1076,7 +1085,7 @@ function start(ctx, io = {}) {
       const retry = typeof reviewer.on === 'function'
       const r = await within(reviewer.fail({ key: pre.key, message: cut(`${head}: ${msg}`, 300), retry }), FEATURES_WAIT_MS)
       if (!(r && r.failed)) return false
-      if (retry) failedViews.set(pre.key, id)
+      if (retry) failedViews.set(pre.key, { id, keep: pre.keep === true })
       return true
     } catch (err) {
       ctx.log.warn(`reviewer.fail: ${err && err.message ? err.message : err}`)
@@ -1090,11 +1099,11 @@ function start(ctx, io = {}) {
    * loader (prepare), and the mail or the error once more fills it.
    */
   async function retryOpen(key) {
-    const id = failedViews.get(key)
-    if (id === undefined) return
+    const failed = failedViews.get(key)
+    if (failed === undefined) return
     failedViews.delete(key)
     try {
-      await openThread(id)
+      await openThread(failed.id, undefined, failed.keep)
     } catch (e) {
       // As a panel click's open: the log and the notice, beside the error page the retry put up again.
       ctx.log.warn(`retry open: ${e && e.message ? e.message : e}`)
@@ -1105,12 +1114,15 @@ function start(ctx, io = {}) {
   /**
    * The `inbox-item` type of a thread overlay (Inbox's and the buttons' key). An alert row's overlay
    * is one too while the feed sends alert groups (its id is the group's feed id); with that setting
-   * off it is none: it shows several threads and is no feed item.
+   * off it is none: it shows several threads and is no feed item. `keep` (Inbox asked for the open
+   * with its "Close the item after Mark read or Done" off) adds `closeOnAction: false`: the buttons
+   * run here, not in Inbox, so the overlay's own data is where they learn it (overlayButtons).
    */
-  function overlayType(id) {
+  function overlayType(id, keep = false) {
     const which = rowId(id)
-    if (which && which.thread) return { name: 'inbox-item', data: { source: ctx.pluginId, id: which.thread } }
-    if (which && which.alert && cfg().alertGroupsInInbox) return { name: 'inbox-item', data: { source: ctx.pluginId, id: F.groupItemId(which.alert) } }
+    const extra = keep ? { closeOnAction: false } : {}
+    if (which && which.thread) return { name: 'inbox-item', data: { source: ctx.pluginId, id: which.thread, ...extra } }
+    if (which && which.alert && cfg().alertGroupsInInbox) return { name: 'inbox-item', data: { source: ctx.pluginId, id: F.groupItemId(which.alert), ...extra } }
     return null
   }
 
@@ -1155,16 +1167,21 @@ function start(ctx, io = {}) {
    * The item's actions but open, with `run` = the same code as the feed's `act`; labels follow the item's state.
    * A refused act (a Gmail error) goes to the panel's notice and is thrown: the app only logs a run
    * that throws, and an answer it does not read would make a failed Mark read silent.
+   * Mark read closes the overlay once it worked, unless the overlay's data says `closeOnAction: false`
+   * (overlayType; the data is ours or the reviewer's copy of ours, ownItem checked the opener). Mark
+   * unread never closes: it is a "look again later" action. Gmail has no Done.
    */
   function overlayButtons(info) {
     const item = ownItem(info)
     if (!item) return []
+    const close = info.type.data.closeOnAction !== false
     const run = async (action) => {
       const r = await feedAct(item.id, action)
       if (r && r.ok === false) {
         setNotice(r.message, 'error')
         throw new Error(r.message)
       }
+      return close && CLOSING_ACTIONS.has(action) ? { close: true } : undefined
     }
     return item.actions.filter((a) => a.id !== 'open').map((a) => ({ id: a.id, label: a.label, run: () => run(a.id) }))
   }
@@ -1200,14 +1217,13 @@ function start(ctx, io = {}) {
    * reviewer with annotate, or one without prepare, which rejects with "has no method": the overlay
    * then comes with the annotate, as before).
    */
-  async function prepareView(id) {
+  async function prepareView(id, type = overlayType(id)) {
     if (!annotateOn()) return null
     const v = viewKeyOf(id)
     if (!v) return null
     try {
       // The type goes with prepare: the reviewer fixes an overlay's type when it starts, so the
       // annotate that fills a prepared overlay cannot add it later (an older reviewer ignores it).
-      const type = overlayType(id)
       await within(reviewer.prepare({ key: v.key, title: cut(oneLine(v.title), 200) || '(no subject)', ...(type ? { type } : {}) }), FEATURES_WAIT_MS)
       return { key: v.key }
     } catch {
@@ -1220,7 +1236,7 @@ function start(ctx, io = {}) {
     await within(reviewer.cancel({ key: pre.key }), FEATURES_WAIT_MS).catch((e) => ctx.log.warn(`reviewer.cancel: ${e && e.message ? e.message : e}`))
   }
 
-  async function showThread(id, pre, early, shown = () => {}) {
+  async function showThread(id, pre, early, shown = () => {}, type = overlayType(id)) {
     let t
     try {
       t = await loadThread(id)
@@ -1288,7 +1304,6 @@ function start(ctx, io = {}) {
     }
     if (annotateOn()) {
       const pick = pickTab(await ctx.sessions.list().catch(() => []))
-      const type = overlayType(id)
       // An older reviewer ignores `type`.
       const base = { title: cut(oneLine(t.title), 200) || '(no subject)', ...(t.url ? { url: t.url } : {}), key: t.key, ...(pick.tabId ? { tabId: pick.tabId } : {}), ...(type ? { type } : {}) }
       let htmlError = null
@@ -1342,7 +1357,7 @@ function start(ctx, io = {}) {
     // Our own page instead of the reviewer's: its loader goes first (it cannot show this page).
     if (pre) await cancelView(pre)
     // Our page has no mail layout: the cards, with the pictures that may load written as pictures.
-    await plainReader(id, t, await view(false, false, {}), early, shown, seen)
+    await plainReader(id, t, await view(false, false, {}), early, shown, seen, type)
   }
 
   function noAnnotate() {
@@ -1356,8 +1371,7 @@ function start(ctx, io = {}) {
    * `refusal` resolves null once the page is up (OVERLAY_SETTLE_MS without a rejection, or the person
    * closed it), else main's refusal; `ended` turns true once the overlay ended.
    */
-  function startReader(id, title) {
-    const type = overlayType(id)
+  function startReader(id, title, type = overlayType(id)) {
     try {
       const handle = ctx.overlay.start({ kind: 'html', file: 'panels/thread.html', title: cut(oneLine(title || ''), 100) || 'Mail', size: 'large', ready: 'manual', ...(type ? { type } : {}) })
       if (type && typeof handle.onDiscuss === 'function') handle.onDiscuss(() => overlayDiscuss(type.data.id))
@@ -1376,8 +1390,8 @@ function start(ctx, io = {}) {
    * gets the same HTML in parts, then one message per image, so no message passes the page limit.
    * A link click in the page comes back as `{ open }`.
    */
-  async function plainReader(id, t, v, early, shown = () => {}, seen = shown) {
-    const started = early || startReader(id, t.title)
+  async function plainReader(id, t, v, early, shown = () => {}, seen = shown, type = overlayType(id)) {
+    const started = early || startReader(id, t.title, type)
     if (!started) return
     started.used = true
     // start() returns a handle even for an overlay main refuses; the refusal only rejects `result`.
@@ -1936,7 +1950,10 @@ function start(ctx, io = {}) {
     })
   }
 
-  async function feedAct(id, action) {
+  // `opts` (Inbox 0.2.7+, with `open` only): `{ closeOnAction }`, Inbox's "Close the item after Mark read
+  // or Done". From another plugin, so only a literal `false` counts (keep the overlay open); anything
+  // else, and an older Inbox's missing argument, closes as before the setting.
+  async function feedAct(id, action, opts) {
     await ready
     const refuse = (message) => ({ ok: false, message: cut(oneLine(message), 300) })
     if (typeof id !== 'string' || typeof action !== 'string') return refuse('gmail: act takes an item id and an action id')
@@ -1945,7 +1962,8 @@ function start(ctx, io = {}) {
     if (!item.actions.some((a) => a.id === action)) return refuse(`gmail: this thread has no action "${cut(action, 40)}"`)
     try {
       const rid = rowIdOfItem(id)
-      if (action === 'open') await openStarted((started) => openThread(rid, started))
+      const keep = opts !== null && typeof opts === 'object' && opts.closeOnAction === false
+      if (action === 'open') await openStarted((started) => openThread(rid, started, keep))
       else {
         const r = await markRow(rid, action === 'markUnread')
         if (r.error) return refuse(`gmail: ${r.error}`)
@@ -1964,7 +1982,7 @@ function start(ctx, io = {}) {
         await ready
         return feedSync()
       },
-      act: (id, action) => feedAct(id, action),
+      act: (id, action, opts) => feedAct(id, action, opts),
     })
   }
 

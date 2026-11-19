@@ -312,7 +312,11 @@ host's `writeReadState` / `markRow`.
   method, write endpoint or label list. threads.modify changes every message of the thread (Mark
   unread makes all of them unread); the same call both ways keeps it one function.
 - **Where**: a hover button on every row: Mark read (an unread thread in Unread or Alerts; an alert
-  group: all of its unread threads), Mark unread (a read thread in Read). `ccc gmail read <id>`
+  group: all of its unread threads), Mark unread (a read thread in Read); the same two in the
+  `inbox-item` overlay's toolbar, where Mark read closes the overlay once it worked unless the
+  overlay's data has `closeOnAction: false` (Inbox's "Close the item after Mark read or Done" off,
+  passed as `act(id, 'open', { closeOnAction })`; only a literal `false` counts, so an older Inbox
+  or an open from this panel closes; Mark unread never closes). `ccc gmail read <id>`
   (`alert:<name>` too) and `ccc gmail unread <threadId>`. Opening a thread from the panel marks it
   read when the project setting `markReadOnOpen` (boolean, default false since 0.4.0; it was true) is on: the threads the open
   read fresh that have an UNREAD message (an alert row: the up to 10 it shows); in the background,
