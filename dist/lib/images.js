@@ -3,14 +3,17 @@
 // inlined, the size budget, the on-disk cache, and the bounded wait when a thread is opened. Ported
 // from bronos.jira's images.js; the budgets are the same.
 //
-// The reviewer's HTML mode takes images as `assets` at call time only (`[{ id, name, mime, dataUrl
-// }]`: png, jpeg, gif, webp; each dataUrl at most 1,000,000 chars, all of them at most 8 MiB, at
-// most 30). The plugin stays under that with room to spare:
+// The mail window takes pictures as `assets` in its state (`[{ id, name, mime, dataUrl }]`; the overlay
+// kit's renderer and Original frame draw only png, jpeg, gif and webp data: URLs). The kit has no count or
+// size cap of its own: these are the plugin's, so the state every copy of the window gets stays bounded
+// (the host's MAX_ASSETS, 30 pictures a window, mail and remote ones together) and a remote picture a Show
+// images press loads fits one page message (the app's cap is 1,040,384 characters):
 // - at most 15 images a thread, inline (`cid:`) pictures of the newest messages first, then the
 //   attached ones (an inline picture is part of what the mail says; attachments are extra);
 // - each at most 700 KiB raw (716,800 bytes, so its base64 dataUrl is at most 955,759 chars); a
 //   bigger one is listed with its size (no image scaling in a plain JS host);
-// - all dataUrls together at most 7.5 MiB (7,864,320 chars), below the 8 MiB cap;
+// - all dataUrls together at most 7.5 MiB (7,864,320 chars), the window's budget (shared with the
+//   remote pictures);
 // - the wait for downloads is bounded (10 s an open): what is not there by then is listed by name
 //   this time. Downloads already running finish in the background into the cache, so the next open
 //   has them; none starts after the wait.
@@ -28,7 +31,7 @@ const RASTER = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp'])
 const MAX_IMAGES = 15
 const MAX_IMAGE_BYTES = 700 * 1024
 const MAX_TOTAL_CHARS = 7.5 * 1024 * 1024
-const MAX_DATAURL_CHARS = 1000000 // the reviewer's cap for one asset
+const MAX_DATAURL_CHARS = 1000000 // one picture: one page message (the app's cap is 1,040,384 characters)
 const WAIT_MS = 10000
 const CONCURRENCY = 3
 const CACHE_MAX_FILES = 300
@@ -44,7 +47,7 @@ function partKey(img) {
   return crypto.createHash('sha256').update(`${img.messageId}:${img.partId}`).digest('hex').slice(0, 24)
 }
 
-/** The asset id the reviewer's `data-asset` names (letters and digits only). */
+/** The asset id an image's `data-asset` names (letters and digits only; the kit's renderer takes [A-Za-z0-9._-]). */
 function assetId(img) {
   return `img${partKey(img).slice(0, 16)}`
 }

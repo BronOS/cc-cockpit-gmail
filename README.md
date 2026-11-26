@@ -271,9 +271,9 @@ newest, within these limits:
 
 | Limit | Value | Why |
 |---|---|---|
-| pictures per thread | 15 | a window holds at most 30 pictures |
+| pictures per thread | 15 | a window holds at most 30 pictures, remote ones included |
 | one picture | 700 KiB | its data URL stays under 1,000,000 characters (one page message each) |
-| all pictures | 7.5 MiB of data URLs | a window holds at most 8 MiB of them |
+| all pictures | 7.5 MiB of data URLs | the window's budget, shared with the remote pictures: every view's copy gets them |
 | types | PNG, JPEG, GIF, WebP | checked on the bytes, not the type the mail claims; SVG is never shown |
 | waiting for downloads | 10 s an open | what is not there by then is listed by name this time |
 | cache | 300 pictures, 64 MiB | in the plugin's project data folder, least recently used go first |

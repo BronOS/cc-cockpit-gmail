@@ -7,7 +7,9 @@
 // classes the kit's allow-list keeps (card, card-header, meta, new, lozenge, lozenge-<tone>,
 // facts, person, attachment-list, muted), and escapes every value it puts in.
 //
-// Size: at most 2 MiB of html and 100,000 characters of aside (the reviewer's caps, kept for the window). A message body
+// Size: at most 2,000,000 bytes of html and 90,000 characters of aside (the 0.6.0 caps, kept: the overlay kit
+// has none, and the state goes to every copy of the window, in 160,000-character chunks past the page message
+// cap, so it stays a bounded size). A message body
 // over 1 MB of markup becomes its plain text (cut); when the cards do not fit, the oldest messages
 // give way first, with a line that says how many are left out (the newest are what matters).
 //
@@ -31,13 +33,14 @@ const REMOTE_BAR_PART = 'images-bar' // the bar's data-part: hidden by update() 
 const ACTION_SHOW = 'show-images'
 const ACTION_ALWAYS = 'always-sender'
 
-const HTML_MAX_BYTES = 2000000 // below the reviewer's 2 MiB (2,097,152), counted in UTF-8 bytes
-// The originals (o.original, the reviewer's Original view): their own budget of the same size (the
-// reviewer counts them apart from the html), at most MAX_ORIGINALS (its cap), the newest messages first.
+const HTML_MAX_BYTES = 2000000 // counted in UTF-8 bytes; the window's state stays a bounded size (see the header)
+// The originals (o.original, the window's Original view): their own budget of the same size (beside the html
+// in the window's state), at most MAX_ORIGINALS (the 0.6.0 cap, kept: each is a
+// frame of its own in the page), the newest messages first.
 const ORIGINALS_MAX_BYTES = 2000000
 const MAX_ORIGINALS = 50
 const BODY_MAX_BYTES = 1000000
-const ASIDE_MAX = 90000 // below the reviewer's 100,000 characters
+const ASIDE_MAX = 90000 // the Details tab's document
 
 const SYSTEM_LABELS = {
   INBOX: 'Inbox', UNREAD: 'Unread', STARRED: 'Starred', IMPORTANT: 'Important', SENT: 'Sent', DRAFT: 'Draft', SPAM: 'Spam', TRASH: 'Trash',
@@ -239,7 +242,7 @@ function messageCard(raw, m, assets, bodies, x = {}) {
   }
   if (!body.trim()) body = m.snippet ? `<p>${esc(m.snippet)}</p>` : '<p><em>(no text)</em></p>'
 
-  // The original (x.original: its id, the reviewer's Original view): the mail's own HTML and CSS,
+  // The original (x.original: its id, the window's Original view): the mail's own HTML and CSS,
   // in the original mode (sanitize.js sanitizeOriginal). None without an HTML part, with CSS over the
   // cap, or over BODY_MAX_BYTES: the Reader rendering then stands for it in both views. Its remote
   // pictures join the list (the same ids as the Reader's, so one load fills both).

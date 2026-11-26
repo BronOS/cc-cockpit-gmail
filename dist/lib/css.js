@@ -1,5 +1,5 @@
 'use strict'
-// A mail's own CSS made safe for the reviewer's Original view (0.6.0, sanitize.js `sanitizeOriginal`):
+// A mail's own CSS made safe for the mail window's Original view (0.6.0, sanitize.js `sanitizeOriginal`):
 // the `<style>` blocks and `style` attributes of a designed mail (a Jira notification's card, its old
 // value struck through in red, the new one on green), kept for what they draw and stripped of
 // everything that could load, run or escape:
@@ -18,8 +18,9 @@
 // The checks run on what is written out, not on what was read: a declaration is kept only as the
 // text that passed them, and the whole output is checked once more (no backslash, no `<`, no url()
 // but data: images), so a parse of ours that differs from the browser's cannot let one through.
-// This is the second wall: the reviewer's frame (no script, its own CSP with `img-src data:` and no
-// network) is the first, and holds without this.
+// This is the second wall: the overlay kit's Original frame (vendor/cc-kit `mountOriginal`: sandboxed with no
+// allow-scripts or allow-same-origin, its own CSP with `img-src data:` and no network) is the first, and holds
+// without this. MAX_CSS is ours and below the kit's own cap (512 KiB of <style> text a frame).
 
 const MAX_CSS = 200000 // characters of <style> text in one message; past it the Original view is not offered
 const MAX_STYLE_ATTR = 8000 // one style attribute; a longer one is dropped
