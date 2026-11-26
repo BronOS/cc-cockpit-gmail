@@ -181,7 +181,10 @@ and 0.28.0 for notes, Ask and parts (an older app ignores what it lacks, below).
   view"). The toolbar: Reader | Original (a mail with an original), the linked-issue chip (section
   "Jira mail") and Discuss with Claude. Under the mail: the note for Claude and the notes. The side
   column: Details (the details column, every copy) and Ask (owner and write guests). Selecting text
-  offers Note and Ask about this (owner and write guests).
+  offers Note and Ask about this (owner and write guests), in Reader only: Original's frame is sealed from the
+  page (no script, an opaque origin), so a selection there never reaches the menu, and Original shows "To add a
+  note or ask about a selection, switch to Reader." when Reader offers the menu (0.8.1; Oleg, 2026-11-26: a hint
+  now, a selection in Original is its own design, `docs/backlog/selection-in-original.md`).
 - **Notes**: core's, kept under the overlay's `notes: { key }` (the window key), shown in every view,
   written by the owner and write guests (cc-cockpit 0.28.0; an older app ignores the key and the page
   goes without them).
