@@ -46,3 +46,9 @@ test('the pages load the vendored kit, and no page writes markup with innerHTML'
     assert.doesNotMatch(code, /\.innerHTML\s*=|outerHTML\s*=|insertAdjacentHTML|document\.write/, f)
   }
 })
+
+test("the mail window's rendered document gets the kit's mail layout (.cc-kit-doc.mail)", () => {
+  const code = fs.readFileSync(path.join(__dirname, '../panels/thread.js'), 'utf8')
+  assert.match(code, /doc\.root\.classList\.add\('mail'\)/)
+  assert.match(fs.readFileSync(path.join(KIT, 'dist/cc-kit.css'), 'utf8'), /\.cc-kit-doc\.mail \{/)
+})

@@ -110,6 +110,9 @@ function draw(s) {
   main.append(images, status)
 
   const doc = ccKit.renderDocument(main, { html: typeof s.html === 'string' ? s.html : '' }, { assets: assetOf, start: s.start === 'end' ? 'end' : 'top' })
+  // The kit's mail reading layout (.cc-kit-doc.mail in cc-kit.css: width, type, placeholders, the folded footer) is
+  // scoped to a root with the mail class; the renderer does not add it.
+  doc.root.classList.add('mail')
   mounted.push(doc)
   win = { doc, assets, originals: new Map(), images, status }
 
