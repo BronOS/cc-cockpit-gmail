@@ -1,5 +1,5 @@
 'use strict'
-// Remote pictures in the mail window (0.6.0; the window since 0.7.0): loaded only as the settings allow, Show
+// Remote pictures in the mail window (0.6.0; the window since 0.8.0): loaded only as the settings allow, Show
 // images and Always show from <sender> as the page's messages, decided by the copy's access (S10), the pictures
 // handed to every copy, and the always-show senders' settings page. DNS and the picture requests are faked
 // (io.resolve / send).

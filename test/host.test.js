@@ -806,7 +806,7 @@ test('overlay buttons: only on overlays we opened, whatever the data names', asy
   const { ctx, h } = await signedIn()
   const provider = ctx.buttonProviders[0].provider
   // `opener` is the app's record of who opened the overlay: another plugin naming our item (a reviewer too, picked
-  // or not: 0.7.0 hands no item to one), a type data claiming to be ours, the CLI or core get no buttons.
+  // or not: 0.8.0 hands no item to one), a type data claiming to be ours, the CLI or core get no buttons.
   const by = (opener) => ({ type: { name: 'inbox-item', data: { source: 'bronos.gmail', id: T.t1, opener: 'bronos.gmail' } }, title: 't', opener })
   for (const foreign of ['evil.plugin', 'bronos.inbox', 'cockpit.reviewer', 'cli', 'core', '', undefined]) {
     assert.deepEqual(await provider(by(foreign)), [], `opener ${foreign}`)
@@ -825,6 +825,51 @@ test('overlay buttons: a ctx without the member still activates and opens a thre
   await openWindow(ctx, T.t1, OWNER)
   assert.equal(ctx.overlays.length, 1)
   await h.stop()
+})
+
+test('overlay buttons: Mark read closes the overlay unless its data says closeOnAction: false; Mark unread never closes', async () => {
+  const { ctx, h } = await signedIn()
+  const provider = ctx.buttonProviders[0].provider
+  const info = (id, extra = {}, opener = 'bronos.gmail') => ({ type: { name: 'inbox-item', data: { source: 'bronos.gmail', id, ...extra } }, title: 't', opener })
+  // Off (Inbox asked for the open with its setting off): Mark read stays.
+  const [kept] = await provider(info(T.t1, { closeOnAction: false }))
+  assert.equal(kept.id, 'markRead')
+  assert.equal(await kept.run(), undefined)
+  // Mark unread: a "look again later" action, never closes (default on included).
+  const [unread] = await provider(info(T.t1))
+  assert.equal(unread.id, 'markUnread')
+  assert.equal(await unread.run(), undefined)
+  // On, the default (no field: an older Inbox, or an open from this panel); junk is not false.
+  for (const extra of [{}, { closeOnAction: 'false' }]) {
+    const [b] = await provider(info(T.t1, extra))
+    assert.equal(b.id, 'markRead')
+    assert.deepEqual(await b.run(), { close: true }, JSON.stringify(extra))
+    const [u] = await provider(info(T.t1))
+    assert.equal(u.id, 'markUnread')
+    assert.equal(await u.run(), undefined)
+  }
+  // 0.8.0: the window is ours (no reviewer path any more), so an overlay another plugin opened gets no buttons.
+  ctx.services.provider = (name) => (name === 'reviewer' ? 'cockpit.reviewer' : null)
+  assert.deepEqual(await provider(info(T.t1, { closeOnAction: false }, 'cockpit.reviewer')), [])
+  await h.stop()
+})
+
+test('closeOnAction on an older app (0.27.0, and one before overlays in every view): the window carries it, Mark read keeps or closes', async () => {
+  for (const app of [{ oldApp: true }, { noPerView: true }]) {
+    for (const [opts, closes] of [[{ closeOnAction: false }, false], [undefined, true]]) {
+      // A fresh start each: the Mark read below leaves the thread read.
+      const b = await signedIn({ ...app, buttons: true })
+      const provider = b.ctx.buttonProviders[0].provider
+      assert.deepEqual(await b.ctx.provided['inbox-feed'].act(T.t1, 'open', opts), { ok: true })
+      await until(() => b.ctx.overlays.length > 0)
+      const o = b.ctx.overlays[0]
+      const [markRead] = await provider({ type: o.spec.type, title: 't', opener: 'bronos.gmail' })
+      assert.equal(markRead.id, 'markRead', JSON.stringify(app))
+      assert.deepEqual(await markRead.run(), closes ? { close: true } : undefined, JSON.stringify([app, opts]))
+      await b.h.writesIdle()
+      await b.h.stop()
+    }
+  }
 })
 
 test('overlay buttons: a failed Mark read (a Gmail error) shows in the notice and throws, not silent', async () => {

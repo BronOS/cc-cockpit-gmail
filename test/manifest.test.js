@@ -32,11 +32,11 @@ test('the manifest: id, api, entry points and files exist', () => {
   }
   assert.deepEqual(manifest.services.uses, { triage: 1, jira: 1 })
   assert.deepEqual(manifest.services.provides, { 'inbox-feed': 2 })
-  assert.equal(manifest.version, '0.7.0')
+  assert.equal(manifest.version, '0.8.0')
   assert.equal(manifest.contributes.cli[0].name, 'gmail')
 })
 
-test('the mail window (0.7.0): one copy per view, guest-aware, no reviewer and no Reviewer wording', () => {
+test('the mail window (0.8.0): one copy per view, guest-aware, no reviewer and no Reviewer wording', () => {
   assert.deepEqual(manifest.overlays, { perView: true })
   assert.deepEqual(manifest.guests, { aware: true })
   assert.ok(!('reviewer' in manifest.services.uses))

@@ -12,7 +12,7 @@ function that can do nothing else. Since 0.3.0 it asks Google for `gmail.modify`
 - **Triage**: each lane is sorted by priority (urgent, action, fyi, noise), then the newest
   message. Alert groups are noise by the plugin's own hint; the rest is judged by Jev through
   jev-triage.
-- **The mail window** (0.7.0): click a row and the thread opens in Gmail's own window, in every view
+- **The mail window** (0.8.0): click a row and the thread opens in Gmail's own window, in every view
   of the project (your desktop, your browsers, and guests you let see Gmail). **Reader | Original**
   switches between the clean reading layout and the mail as its sender designed it; **Details · Ask**
   on the side hold the mail's details and a chat with Claude about it; select text to add a note, and
@@ -25,7 +25,9 @@ function that can do nothing else. Since 0.3.0 it asks Google for `gmail.modify`
   struck-out values), in a sealed frame that runs no script and loads nothing from the web; the
   switch is remembered per sender.
 - **Mark read / Mark unread** (0.3.0): a button on each row; opening a thread leaves it unread
-  unless you turn on `markReadOnOpen` (then it is marked read, as Gmail does).
+  unless you turn on `markReadOnOpen` (then it is marked read, as Gmail does). In the thread's
+  overlay toolbar, Mark read closes the overlay unless you turned off Inbox's "Close the item after
+  Mark read or Done" and opened the thread from Inbox; Mark unread keeps it open.
 - **Jira mail** (0.2.0, with the [Jira plugin](https://github.com/BronOS/cc-cockpit-jira) enabled in
   the project): a mail from Jira gets triage hints from the issue's real status, and its window names
   the issue so the Jira plugin can show it beside the mail (see "Jira mail").
@@ -40,7 +42,7 @@ accounts.
   bar and `ctx.openExternal`). On an older app the panel says so and the plugin does nothing.
   **0.9.2 or later is recommended**: from 0.9.2 the links inside a mail (Open in Gmail among them)
   open in your browser, and Start over cancels a stuck sign-in.
-- **The mail window** (0.7.0) is a perView overlay: cc-cockpit 0.27.0 or later gives each view its own
+- **The mail window** (0.8.0) is a perView overlay: cc-cockpit 0.27.0 or later gives each view its own
   copy; notes, Ask and the Jira plugin's part beside the mail need 0.28.0. On 0.27.0 the window opens
   without notes and Ask (Discuss works); on an app before overlays in every view it opens as one page
   that may only read (no Show images, no linked-issue action, never marked read on open). The
@@ -344,7 +346,7 @@ talks to Jira itself, and nothing needs setting up in the Gmail plugin.
   (at most 10 issues a poll, cached for 10 minutes, asked again when a newer mail about the issue
   arrives); a poll waits at most 4 s for those answers, and a row whose answer comes later is
   judged again then.
-- **The mail window** (0.7.0): Gmail never draws the issue itself. The window of a Jira mail tells
+- **The mail window** (0.8.0): Gmail never draws the issue itself. The window of a Jira mail tells
   its listeners the issue key (`announce({ kind: 'mail', refs: [KEY] })`: the key only, never the mail),
   and the Jira plugin shows the issue as its own part beside the mail (cc-cockpit 0.28.0 or later with
   a Jira plugin that has parts). On an app without parts the window shows a **Linked issue ABC-123**

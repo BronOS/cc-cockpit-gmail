@@ -563,7 +563,7 @@ const JIRA_SITE = 'https://acme.atlassian.net'
 /**
  * A fake bronos.jira `jira` service: `issues` key -> what issue() answers (merged over a default open
  * issue). `issueDelay` (ms), `site` (what site() answers). openIssue (v2, Jira 0.9.0) opens the issue's window;
- * `noOpenIssue`: a v1 Jira without it. `document` is here only to prove Gmail never calls it (0.7.0, D13).
+ * `noOpenIssue`: a v1 Jira without it. `document` is here only to prove Gmail never calls it (0.8.0, D13).
  * Records every call.
  */
 function fakeJiraService(opts = {}) {

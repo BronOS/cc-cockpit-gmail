@@ -899,7 +899,7 @@ function cidKey(raw) {
   return s && s.length <= 500 ? s : null
 }
 
-// ---- the original mode (0.6.0; since 0.7.0 the mail window's Original view) ----
+// ---- the original mode (0.6.0; since 0.8.0 the mail window's Original view) ----
 //
 // The mail as its sender laid it out, for the window's Original view, which shows it in the overlay kit's
 // frame (vendor/cc-kit `mountOriginal`) that runs no script and loads nothing from the network (sandbox

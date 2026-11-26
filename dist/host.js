@@ -61,6 +61,9 @@ const BODY_PART_MAX = 2 * 1024 * 1024 // a text body Gmail did not send inline, 
 // (site() and the lookups of one triage round); what lands later re-judges the rows.
 const JIRA_SITE_WAIT_MS = 2000
 const JIRA_LOOKUP_WAIT_MS = 4000
+// Overlay buttons that close the item's overlay once they worked (Inbox's "Close the item after Mark read
+// or Done", on unless the overlay's data says `closeOnAction: false`). Mark unread stays open.
+const CLOSING_ACTIONS = new Set(['markRead'])
 // ctx.overlay.start gives no "shown" signal: main's refusal (3 open, 10 a minute) rejects the handle's
 // `result` within one host-to-main round trip, while an overlay that opened settles only when it
 // closes. The mail window counts as up once this long passed without a rejection.
@@ -797,7 +800,7 @@ function start(ctx, io = {}) {
     S.notice = { text: cut(oneLine(text), 600), kind }
     postState()
   }
-  // ---- the mail window (0.7.0; the overlay foundation's layout A) ----
+  // ---- the mail window (0.8.0; the overlay foundation's layout A) ----
   //
   // One perView overlay per thread (`windows`, by its key: `gmail:<thread>`, `gmail:alert:<hash>`), opened before
   // the thread is read so something is on screen at once. The kit's makePage (vendor/cc-kit/host/shared-page.js)
@@ -832,14 +835,16 @@ function start(ctx, io = {}) {
    * With markReadOnOpen on (off by default) the thread (an alert row: the threads it shows) is marked read once
    * an owner's copy has the mail (seenOnOpen), as Gmail does; never for a mail nobody saw.
    */
-  async function openThread(id, onStarted) {
-    const win = await showWindow(id)
+  // `keep` (Inbox's "Close the item after Mark read or Done" off, feedAct) goes into the window's type data, where the
+  // toolbar's Mark read reads it (overlayButtons). A window open already keeps the type it started with.
+  async function openThread(id, onStarted, keep = false) {
+    const win = await showWindow(id, keep)
     if (onStarted) onStarted()
     if (win.loaded) return win.loaded
   }
 
   /** The window of a row on screen (focused when it was open already), its read started; throws on a refusal. */
-  async function showWindow(id) {
+  async function showWindow(id, keep = false) {
     await ready
     if (!signedIn()) throw new Error(auth ? auth.status().signedOutReason || 'Not signed in to Google.' : tooOld)
     const v = viewKeyOf(id)
@@ -851,7 +856,7 @@ function start(ctx, io = {}) {
       } catch {}
       return open
     }
-    const win = startWindow(id, v)
+    const win = startWindow(id, v, keep)
     // The read starts now, beside the wait for main's refusal (reading a thread with its pictures takes seconds).
     // Its failure is handled at once (the window shows it; a rejection left for later is an unhandled one).
     const loaded = loadWindow(win).catch((e) => {
@@ -870,8 +875,8 @@ function start(ctx, io = {}) {
   }
 
   /** The overlay and its page helper; throws when the app refused `start` itself or is too old for copies. */
-  function startWindow(id, v) {
-    const type = overlayType(id)
+  function startWindow(id, v, keep = false) {
+    const type = overlayType(id, keep)
     let handle
     try {
       handle = ctx.overlay.start({
@@ -1141,12 +1146,15 @@ function start(ctx, io = {}) {
   /**
    * The `inbox-item` type of a thread overlay (Inbox's and the buttons' key). An alert row's overlay
    * is one too while the feed sends alert groups (its id is the group's feed id); with that setting
-   * off it is none: it shows several threads and is no feed item.
+   * off it is none: it shows several threads and is no feed item. `keep` (Inbox asked for the open
+   * with its "Close the item after Mark read or Done" off) adds `closeOnAction: false`: the buttons
+   * run here, not in Inbox, so the overlay's own data is where they learn it (overlayButtons).
    */
-  function overlayType(id) {
+  function overlayType(id, keep = false) {
     const which = rowId(id)
-    if (which && which.thread) return { name: 'inbox-item', data: { source: ctx.pluginId, id: which.thread } }
-    if (which && which.alert && cfg().alertGroupsInInbox) return { name: 'inbox-item', data: { source: ctx.pluginId, id: F.groupItemId(which.alert) } }
+    const extra = keep ? { closeOnAction: false } : {}
+    if (which && which.thread) return { name: 'inbox-item', data: { source: ctx.pluginId, id: which.thread, ...extra } }
+    if (which && which.alert && cfg().alertGroupsInInbox) return { name: 'inbox-item', data: { source: ctx.pluginId, id: F.groupItemId(which.alert), ...extra } }
     return null
   }
 
@@ -1163,7 +1171,7 @@ function start(ctx, io = {}) {
   }
 
   /**
-   * Whether an overlay's opener may get our item buttons: only we (the mail window; 0.7.0 hands no item to
+   * Whether an overlay's opener may get our item buttons: only we (the mail window; 0.8.0 hands no item to
    * a reviewer any more). `opener` is the app's record of who opened it (OverlayInfo), unlike `data`:
    * another plugin opening an overlay that names one of our threads gets none of our item buttons.
    */
@@ -1175,16 +1183,21 @@ function start(ctx, io = {}) {
    * The item's actions but open, with `run` = the same code as the feed's `act`; labels follow the item's state.
    * A refused act (a Gmail error) goes to the panel's notice and is thrown: the app only logs a run
    * that throws, and an answer it does not read would make a failed Mark read silent.
+   * Mark read closes the overlay once it worked, unless the overlay's data says `closeOnAction: false`
+   * (overlayType: the window's type data, set at start; ownItem checked the opener is us). Mark
+   * unread never closes: it is a "look again later" action. Gmail has no Done.
    */
   function overlayButtons(info) {
     const item = ownItem(info)
     if (!item) return []
+    const close = info.type.data.closeOnAction !== false
     const run = async (action) => {
       const r = await feedAct(item.id, action)
       if (r && r.ok === false) {
         setNotice(r.message, 'error')
         throw new Error(r.message)
       }
+      return close && CLOSING_ACTIONS.has(action) ? { close: true } : undefined
     }
     return item.actions.filter((a) => a.id !== 'open').map((a) => ({ id: a.id, label: a.label, run: () => run(a.id) }))
   }
@@ -1733,7 +1746,10 @@ function start(ctx, io = {}) {
     })
   }
 
-  async function feedAct(id, action) {
+  // `opts` (Inbox 0.2.7+, with `open` only): `{ closeOnAction }`, Inbox's "Close the item after Mark read
+  // or Done". From another plugin, so only a literal `false` counts (keep the overlay open); anything
+  // else, and an older Inbox's missing argument, closes as before the setting.
+  async function feedAct(id, action, opts) {
     await ready
     const refuse = (message) => ({ ok: false, message: cut(oneLine(message), 300) })
     if (typeof id !== 'string' || typeof action !== 'string') return refuse('gmail: act takes an item id and an action id')
@@ -1742,7 +1758,8 @@ function start(ctx, io = {}) {
     if (!item.actions.some((a) => a.id === action)) return refuse(`gmail: this thread has no action "${cut(action, 40)}"`)
     try {
       const rid = rowIdOfItem(id)
-      if (action === 'open') await openStarted((started) => openThread(rid, started))
+      const keep = opts !== null && typeof opts === 'object' && opts.closeOnAction === false
+      if (action === 'open') await openStarted((started) => openThread(rid, started, keep))
       else {
         const r = await markRow(rid, action === 'markUnread')
         if (r.error) return refuse(`gmail: ${r.error}`)
@@ -1761,7 +1778,7 @@ function start(ctx, io = {}) {
         await ready
         return feedSync()
       },
-      act: (id, action) => feedAct(id, action),
+      act: (id, action, opts) => feedAct(id, action, opts),
     })
   }
 

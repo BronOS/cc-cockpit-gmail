@@ -1,6 +1,6 @@
 'use strict'
 // Mail from Jira (0.2.0): which mail is Jira's and about which issue, the triage hints (moved =
-// noise, Done = fyi, a mention on my open issue = floor action), the lookup cache, and (0.7.0, D13) the
+// noise, Done = fyi, a mention on my open issue = floor action), the lookup cache, and (0.8.0, D13) the
 // mail window announcing the issue key for the Jira plugin's part, or a Linked issue chip on an app
 // without parts, all through a fake bronos.jira `jira` service. Without the service the plugin behaves as 0.1.0.
 const test = require('node:test')
@@ -258,7 +258,7 @@ test('a Jira that is not configured: site() not ready, so no hint and no lookup'
   await b.h.stop()
 })
 
-// ---- the mail window (0.7.0, D13): the issue key announced, never drawn here ----
+// ---- the mail window (0.8.0, D13): the issue key announced, never drawn here ----
 
 /** Open a row's window from the panel, connect the copies, and wait until each has the mail. */
 async function openWin(b, id, ...copies) {

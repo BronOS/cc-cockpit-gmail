@@ -1,6 +1,6 @@
 'use strict'
 /* global document, ccPanel, ccKit */
-// The mail window (0.7.0, layout A). The host (dist/host.js, through the kit's makePage) sends this copy
+// The mail window (0.8.0, layout A). The host (dist/host.js, through the kit's makePage) sends this copy
 // `cc-kit.init` (its access, the app's word, and its first side tab), then the mail (`cc-kit.state`:
 // { key, title, html, aside, assets, originals, view, start, images, imagesStatus, barHidden, chip, keepView },
 // already cut down to what this copy may use: projectFor), or loading / failed. Its own messages:

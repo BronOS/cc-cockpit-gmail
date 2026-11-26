@@ -2,7 +2,7 @@
 // Mail from Jira (design "Jira mail", 0.2.0): with the bronos.jira plugin enabled in the project,
 // its `jira` service says which addresses Jira's notification mails come from and what an issue's
 // status is now. Without it nothing here runs and the plugin works as 0.1.0 did. The pure parts: which
-// mail is Jira's and about which issue (the mail window announces that key, 0.7.0: the Jira plugin draws
+// mail is Jira's and about which issue (the mail window announces that key, 0.8.0: the Jira plugin draws
 // the issue itself, D13), the triage hints and the lookup cache.
 //
 // - From Jira: a message whose sender is one of the service's senders (`jira@<site host>` unless

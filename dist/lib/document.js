@@ -1,5 +1,5 @@
 'use strict'
-// The opened thread as one HTML document (the mail window's, 0.7.0: drawn by the overlay kit's renderer;
+// The opened thread as one HTML document (the mail window's, 0.8.0: drawn by the overlay kit's renderer;
 // design "The thread view"): the subject, then each message oldest first as a card (sender,
 // address, date, To and Cc, then the body as sanitize.js makes it, then its attachments), and the
 // details column (`aside`): from, to, cc, date, labels, the message count, the Gmail link. Unread
@@ -20,7 +20,7 @@
 // The remote-images bar (`o.images`) comes under the subject. Remote pictures are placeholders the page
 // fills later (sanitize.js), so a mail's html does not depend on whether its pictures were loaded: buildCards
 // runs once, the host loads what it may, and threadDocument assembles. Without `o.mail` the layout is
-// the one before 0.6.0 (cards). Gmail draws no Jira issue (0.7.0, D13: the Jira plugin's part does).
+// the one before 0.6.0 (cards). Gmail draws no Jira issue (0.8.0, D13: the Jira plugin's part does).
 
 const { esc } = require('./entities')
 const { sanitizeHtml, sanitizeOriginal, textToHtml, htmlToText } = require('./sanitize')
@@ -165,7 +165,7 @@ function buildCards(o) {
 
 /**
  * The remote-images bar of the mail layout: how many are not shown and why, and (`actions`) Show images
- * and Always show from <sender> as `data-action` spans. The mail window passes no `actions` (0.7.0): its page
+ * and Always show from <sender> as `data-action` spans. The mail window passes no `actions` (0.8.0): its page
  * draws the buttons by what its copy may do, outside the document; the bar is a `data-part` the page finds.
  */
 function imagesBar(n, o) {

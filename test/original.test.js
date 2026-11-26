@@ -1,5 +1,5 @@
 'use strict'
-// The Original | Reader view (0.6.0; the mail window's since 0.7.0): the original-mode sanitizer (sanitize.js
+// The Original | Reader view (0.6.0; the mail window's since 0.8.0): the original-mode sanitizer (sanitize.js
 // sanitizeOriginal and css.js), the per-sender memory of the view (views.js), and the host: the window's
 // `originals` and `view`, the owner's switch remembered for the sender, the default view setting, and the
 // fallbacks to Reader (no HTML part, CSS over the cap).

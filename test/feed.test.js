@@ -381,6 +381,26 @@ test('act open: the mail window opens the way a row click does', async () => {
   await b.h.stop()
 })
 
+test('act open with Inbox\'s closeOnAction: false marks the overlay\'s data; true, junk or none leave it out', async () => {
+  const b = await signedIn()
+  const typeOf = async (...opts) => {
+    const n = b.ctx.overlays.length
+    assert.deepEqual(await b.feed.act(T.t2, 'open', ...opts), { ok: true })
+    await until(() => b.ctx.overlays.length > n)
+    const type = b.ctx.overlays[n].spec.type
+    // The window is reused while open (focused, its type kept): closed, so the next act opens a new one.
+    b.ctx.overlays[n].close()
+    await new Promise((r) => setImmediate(r))
+    return type
+  }
+  assert.deepEqual(await typeOf({ closeOnAction: false }), { name: 'inbox-item', data: { source: 'bronos.gmail', id: T.t2, closeOnAction: false } })
+  for (const opts of [[], [{ closeOnAction: true }], [{ closeOnAction: 'false' }], [null], ['no']]) {
+    assert.deepEqual(await typeOf(...opts), { name: 'inbox-item', data: { source: 'bronos.gmail', id: T.t2 } }, JSON.stringify(opts))
+  }
+  await b.h.writesIdle()
+  await b.h.stop()
+})
+
 test('act open settles once the window is up, not when the person closes it; a later failure is the window\'s error page and a notice', async () => {
   // The read of T.t1 is slow: it fails after the window counted as up (the settle time).
   let slow = false

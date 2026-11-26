@@ -4,7 +4,7 @@ Status: design agreed with the user on 2026-11-03 (answers: accounts per project
 start with the old connector's shape, triage by Jev triage). External plugin (own repo
 `BronOS/cc-cockpit-gmail`, for the marketplace). The second source plugin for jev-triage, after
 Jira; built the same way (`~/Projects/cc-cockpit-jira` is the model: its docs/design.md, its
-panel, its tests and fakes, and until 0.7.0 its reviewer use).
+panel, its tests and fakes, and until 0.8.0 its reviewer use).
 0.2.0 (2026-11-03, designed with the user together with bronos.jira 0.5.0): Jira mail through the
 Jira plugin's `jira` service (section "Jira mail"), and a pasted client that survives a reinstall
 (section "Auth"); no app change needed (cc-cockpit 0.9.2).
@@ -15,8 +15,8 @@ needed (cc-cockpit 0.9.3).
 layout (annotate `kind: 'mail'`), remote pictures on request through the host with an SSRF guard and
 an optional proxy, the sender's footer folded, the Jira issue as a card (sections "The mail document"
 and "Remote images"). It needed the reviewer of cc-cockpit 0.13.0 (features `mail`, `actions`, `update`)
-for the layout and the buttons; 0.7.0 replaces the reviewer and the Jira card.
-0.7.0 (2026-11-26): the mail window moves off the cc-cockpit Reviewer onto Gmail's own perView overlay
+for the layout and the buttons; 0.8.0 replaces the reviewer and the Jira card.
+0.8.0 (2026-11-26): the mail window moves off the cc-cockpit Reviewer onto Gmail's own perView overlay
 (`panels/thread.html`) on the vendored overlay kit: Reader | Original, Details · Ask, core's notes,
 Discuss and Ask, every click decided by the copy's access, and Jira mail announced by its issue key for
 the Jira plugin's own part (section "The mail window"). Notes, Ask and parts need cc-cockpit 0.28.0.
@@ -28,7 +28,7 @@ Gmail REST API itself.
 
 Manifest: `services: { uses: { triage: 1, jira: 1 } }` (all optional at run time, as in
 Jira; `jira` since 0.2.0; `reviewer` until 0.6.x), `overlays: { perView: true }` and `guests: { aware:
-true }` (0.7.0); a panel (default zone right) with lanes; CLI `ccc gmail`. Needs cc-cockpit 0.9.1+
+true }` (0.8.0); a panel (default zone right) with lanes; CLI `ccc gmail`. Needs cc-cockpit 0.9.1+
 (`ctx.oauth`, `ctx.secrets`, `ctx.panels.header`, `ctx.openExternal`); on an older
 app it says so in the panel instead of half working.
 
@@ -146,10 +146,10 @@ via `ctx.openExternal`), Mark read / Mark unread (0.3.0, section "Read state"), 
 Header: title bar meta (last poll · address) and ↻. Not signed in: the panel shows what is missing
 (client id / secret) or the Sign in button, with a link to the README section.
 
-## The mail window (0.7.0: Gmail's own overlay on the overlay kit)
+## The mail window (0.8.0: Gmail's own overlay on the overlay kit)
 
 Until 0.6.x a thread went to the cc-cockpit Reviewer (`annotate`, its `features()`, its service events).
-0.7.0 drops it (no `reviewer` in `services.uses`): a thread opens in Gmail's own html overlay,
+0.8.0 drops it (no `reviewer` in `services.uses`): a thread opens in Gmail's own html overlay,
 `panels/thread.html`, built on the vendored overlay kit (`vendor/cc-kit`, 0.1.2, pinned by
 `test/kit-pin.test.js` and `SHA256SUMS`). Code: the host's mail window section (`showWindow`,
 `startWindow`, `loadWindow`, `projectFor`, `onWindowMessage`), `panels/thread.js`, the kit's
@@ -219,7 +219,7 @@ and 0.28.0 for notes, Ask and parts (an older app ignores what it lacks, below).
   subject, the images bar, then per message a `mail-head` (initials avatar, name and address, "to … ·
   cc …", "Today HH:MM" and an Unread chip) and the `mail-body`, with the `mail-*` classes the kit's
   renderer keeps. A lone call-to-action link ("View …", "Open …") gets `mail-cta`. A thread of
-  several mails opens at its newest one, a single mail at its top. Gmail draws no Jira issue (0.7.0:
+  several mails opens at its newest one, a single mail at its top. Gmail draws no Jira issue (0.8.0:
   section "Jira mail").
 - The sender's footer (`sanitize.js` `foldFooter`, every view): folded into `<details
   class="mail-footer">` "Sender's footer" only at the end of a body, from the first short block
@@ -245,7 +245,7 @@ and 0.28.0 for notes, Ask and parts (an older app ignores what it lacks, below).
 - Discuss / New session (the panel's row buttons) send a prompt `About the mail "<subject>" from
   <sender>` + readable text; so does the window's Discuss with Claude.
 
-## Original view (0.6.0; since 0.7.0 in the mail window)
+## Original view (0.6.0; since 0.8.0 in the mail window)
 
 The mail as its sender designed it, beside the Reader layout above, in the overlay kit's frame
 (`mountOriginal`). Code: `sanitize.js` `sanitizeOriginal`, `css.js`, `views.js`, `document.js`
@@ -347,7 +347,7 @@ ported, its text and the user's site and name not).
   one older than the newest mail. At most 10 started a round (Jira allows 30 a minute), at most 300
   kept. A round waits at most 4 s; a lookup that lands later triggers one more classify, where only
   the changed items go to triage.
-- The mail window (0.7.0, D13): Gmail never draws the issue (no `document()`, no card, no details
+- The mail window (0.8.0, D13): Gmail never draws the issue (no `document()`, no card, no details
   rows, no `addSources`). `jiraIssueOf` finds the thread's key as above (not for an alert group) and
   its page `<site>/browse/KEY`; only the key leaves the plugin. On an app with parts
   (`handle.announce` and `ctx.overlay.part`, cc-cockpit 0.28.0) the window announces `{ kind: 'mail',
@@ -374,11 +374,15 @@ host's `writeReadState` / `markRow`.
   method, write endpoint or label list. threads.modify changes every message of the thread (Mark
   unread makes all of them unread); the same call both ways keeps it one function.
 - **Where**: a hover button on every row: Mark read (an unread thread in Unread or Alerts; an alert
-  group: all of its unread threads), Mark unread (a read thread in Read). `ccc gmail read <id>`
+  group: all of its unread threads), Mark unread (a read thread in Read); the same two in the
+  `inbox-item` overlay's toolbar, where Mark read closes the overlay once it worked unless the
+  overlay's data has `closeOnAction: false` (Inbox's "Close the item after Mark read or Done" off,
+  passed as `act(id, 'open', { closeOnAction })`; only a literal `false` counts, so an older Inbox
+  or an open from this panel closes; Mark unread never closes). `ccc gmail read <id>`
   (`alert:<name>` too) and `ccc gmail unread <threadId>`. Opening a thread from the panel marks it
   read when the project setting `markReadOnOpen` (boolean, default false since 0.4.0; it was true) is on: the threads the open
   read fresh that have an UNREAD message (an alert row: the up to 10 it shows); in the background,
-  after the read and once an owner's copy of the window has the mail (0.7.0; never because a guest
+  after the read and once an owner's copy of the window has the mail (0.8.0; never because a guest
   looked), never for Discuss, New session or `ccc gmail show`.
 - **Optimistic**: the host keeps an override per thread (`S.marks`: unread or not) over the cached
   lists (`readstate.overlayCache`): read leaves Unread and Alerts for Read (an alert sender's thread
