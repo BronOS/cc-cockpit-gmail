@@ -107,7 +107,11 @@ function draw(s) {
   // Remote pictures not shown: the document's bar holds the text; the buttons this copy may use go here.
   const images = el('div', { class: 'images', hidden: '' })
   const status = el('p', { class: 'images-status', role: 'status', hidden: '' })
-  main.append(images, status)
+  // Original's frame is sealed off from this page (no script, an opaque origin), so a selection there cannot reach
+  // the selection menu: say where Note and Ask about this work (Oleg, 2026-11-26: a hint now, a design later).
+  const hint = el('p', { class: 'view-hint', hidden: '' })
+  let selectable = false
+  main.append(images, status, hint)
 
   const doc = ccKit.renderDocument(main, { html: typeof s.html === 'string' ? s.html : '' }, { assets: assetOf, start: s.start === 'end' ? 'end' : 'top' })
   // The kit's mail reading layout (.cc-kit-doc.mail in cc-kit.css: width, type, placeholders, the folded footer) is
@@ -146,6 +150,7 @@ function draw(s) {
       slot.hidden = !shown
       if (reader) reader.hidden = shown
     }
+    line(hint, v === 'original' && selectable ? ORIGINAL_HINT : '')
   }
   showView(view)
 
@@ -189,6 +194,8 @@ function draw(s) {
     })
   }
   if (actions.length) mounted.push(ccKit.mountSelectionMenu(doc, { actions }))
+  selectable = actions.length > 0
+  showView(view)
 }
 
 function button(label, onClick) {
@@ -202,6 +209,9 @@ function press(bar, msg) {
   for (const b of bar.querySelectorAll('button')) b.disabled = true
   ccPanel.post(msg)
 }
+
+/** Shown in Original when Reader offers the selection menu (exported for the page test through the source). */
+const ORIGINAL_HINT = 'To add a note or ask about a selection, switch to Reader.'
 
 function line(n, text) {
   n.textContent = text || ''
