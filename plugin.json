@@ -1,10 +1,10 @@
 {
   "id": "bronos.gmail",
   "name": "Gmail",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "api": 1,
   "main": "dist/host.js",
-  "description": "Your Gmail in lanes (Unread, Alerts, Read), Grafana alerts grouped, sorted by Jev triage, a thread opened as a clean page to discuss with Claude (a mail reading layout with cc-cockpit 0.13.0+: remote pictures only when you ask, through an optional proxy, the sender's footer folded), Jira mail with its issue (with bronos.jira), mark read / unread. It only ever changes the read state: it never archives, labels, trashes or sends.",
+  "description": "Your Gmail in lanes (Unread, Alerts, Read), Grafana alerts grouped, sorted by Jev triage, mark read / unread. A thread opens in its own window in every view: Reader or Original, remote pictures only when you ask (through an optional proxy), notes, Ask and Discuss with Claude, and the linked Jira issue beside Jira mail (with bronos.jira). It only ever changes the read state: it never archives, labels, trashes or sends.",
   "author": "Oleg Bronzov",
   "license": "MIT",
   "contributes": {
@@ -34,7 +34,7 @@
           "defaultView": {
             "type": "string",
             "title": "Mail opens in",
-            "description": "With cc-cockpit 0.13.0+. Original: the mail as its sender made it (its layout, colours and styles), in a frame that runs no script and loads nothing from the web. Reader: a clean reading layout, where notes go on the text. Each mail has an Original | Reader switch; your last choice for a sender is remembered and wins over this. A mail with no HTML, or one too large to show as made, opens in Reader.",
+            "description": "Original: the mail as its sender made it (its layout, colours and styles), in a frame that runs no script and loads nothing from the web. Reader: a clean reading layout, where notes go on the text. Each mail has an Original | Reader switch; your last choice for a sender is remembered and wins over this. A mail with no HTML, or one too large to show as made, opens in Reader.",
             "oneOf": [
               { "const": "original", "title": "Original (default)" },
               { "const": "reader", "title": "Reader" }
@@ -174,8 +174,13 @@
     },
     "uses": {
       "triage": 1,
-      "reviewer": 1,
       "jira": 1
     }
+  },
+  "overlays": {
+    "perView": true
+  },
+  "guests": {
+    "aware": true
   }
 }

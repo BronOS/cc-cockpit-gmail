@@ -4,7 +4,6 @@ const test = require('node:test')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
-const vm = require('node:vm')
 const { rowKeyAction, rowClickOpens, rowButtons, moveIndex, ageText, alertBadge } = require('../panels/rowlogic')
 const { headerSpec, META_MAX } = require('../dist/lib/header')
 const { LINKS, STEPS, linkUrl } = require('../dist/lib/setup')
@@ -82,11 +81,11 @@ test('the page loads rowlogic.js before main.js and has no inline script', () =>
   assert.ok(!/<script>[^<]/.test(thread))
 })
 
-test('the panel never puts text into the page as HTML; the reader page only the host-sanitized document', () => {
+test('the panel and the mail window never put text into a page as HTML (the window\'s mail goes through the kit\'s renderer)', () => {
   const strip = (f) => fs.readFileSync(path.join(__dirname, '../panels', f), 'utf8').replace(/\/\/.*$/gm, '')
   const HTML_SINKS = /\.innerHTML\s*=|outerHTML\s*=|insertAdjacentHTML|document\.write|createContextualFragment/g
   assert.deepEqual(strip('main.js').match(HTML_SINKS), null)
-  assert.deepEqual(strip('thread.js').match(HTML_SINKS), ['.innerHTML ='], 'one sink: the document parts the host built with sanitize.js')
+  assert.deepEqual(strip('thread.js').match(HTML_SINKS), null)
 })
 
 test('headerSpec: the last poll and the account, refresh busy while polling, off before sign-in', () => {
@@ -120,7 +119,7 @@ function deps(over = {}) {
     pollMinutes: 2,
     counts: [{ id: 'unread', title: 'Unread', total: 2, unread: 2 }, { id: 'alerts', title: 'Alerts', total: 1, unread: 1 }],
     triage: 'on (bronos.jev-triage)',
-    annotate: 'reviewer.annotate',
+    window: 'the mail window',
     laneErrors: {},
     threadErrors: [],
     ...over.status,
@@ -216,52 +215,15 @@ test('statusText: every state reads as a next step', () => {
   assert.match(statusText({ tooOld: 'needs cc-cockpit 0.9.1' }), /^needs cc-cockpit 0\.9\.1\n$/)
   const none = statusText({ client: null, signedIn: false })
   assert.match(none, /^client {4}\(none\)\nsign-in {3}not signed in\n\nSet up an OAuth client first/)
-  const ready = statusText({ client: { source: 'settings', id: '555555555555…' }, signedIn: true, sessionOnly: true, account: 'me@example.com', lastPoll: NOW - 120000, pollMinutes: 2, backoffMinutes: 8, counts: [], triage: 'off', annotate: 'x', error: 'boom', laneErrors: { read: 'gone' }, threadErrors: [{ id: 't', message: 'm' }], problems: ['alertSenders: bad'] }, NOW)
+  const ready = statusText({ client: { source: 'settings', id: '555555555555…' }, signedIn: true, sessionOnly: true, account: 'me@example.com', lastPoll: NOW - 120000, pollMinutes: 2, backoffMinutes: 8, counts: [], triage: 'off', window: 'x', error: 'boom', laneErrors: { read: 'gone' }, threadErrors: [{ id: 't', message: 'm' }], problems: ['alertSenders: bad'] }, NOW)
   assert.match(ready, /client {4}555555555555… \(settings\)/)
   assert.match(ready, /for this session only/)
   assert.match(ready, /now every 8 min: Gmail was busy/)
   assert.match(ready, /lanes {5}no lane is on/)
+  assert.match(ready, /opens in {2}x\n/)
   assert.match(ready, /error {5}boom\nerror {5}read: gone\nerror {5}t: m/)
   assert.match(ready, /problem {3}alertSenders: bad/)
   assert.match(statusText({ client: { source: 'pasted', id: 'x' }, signedIn: false, signingIn: true }), /waiting for the browser/)
   assert.match(listText({ lanes: [] }, undefined), /\* unread {3}triage: U urgent/)
 })
 
-/**
- * panels/thread.js in a vm with just enough of a page: the elements it looks up, a template whose
- * parsed content has no elements (clean() then has nothing to strip), and a ccPanel that records.
- */
-function threadPage() {
-  const el = () => ({ listeners: [], children: null, addEventListener(t, fn) { this.listeners.push(fn) }, replaceChildren(c) { this.children = c } })
-  const els = { doc: el(), discuss: el(), new: el(), browser: el() }
-  const page = { readies: 0, posts: [], onMessage: null, els }
-  const document = {
-    title: '',
-    getElementById: (id) => els[id],
-    querySelectorAll: () => [],
-    createElement: () => ({ set innerHTML(v) { this.content = { html: v, querySelectorAll: () => [] } } }),
-    createTextNode: (t) => t,
-  }
-  const ccPanel = { ready: () => page.readies++, post: (m) => page.posts.push(m), onMessage: (fn) => (page.onMessage = fn) }
-  const code = fs.readFileSync(path.join(__dirname, '..', 'panels', 'thread.js'), 'utf8')
-  vm.runInNewContext(code, { document, ccPanel, Map, Set, Number, String, Array })
-  page.send = (m) => page.onMessage(m)
-  return page
-}
-
-test('thread page: ready once the mail is drawn (not at load), once; a mail with no html parts is ready on doc', () => {
-  const p = threadPage()
-  assert.equal(p.readies, 0, 'the loader stays while the page waits for the mail')
-  p.send({ type: 'doc', title: 'Lunch', parts: 2 })
-  p.send({ type: 'html', i: 0, part: '<p>Hi ' })
-  assert.equal(p.readies, 0, 'not before every part is in')
-  p.send({ type: 'html', i: 1, part: 'there</p>' })
-  assert.equal(p.readies, 1)
-  assert.equal(p.els.doc.children.html, '<p>Hi there</p>')
-  // A part sent again re-renders but does not call ready a second time.
-  p.send({ type: 'html', i: 1, part: 'again</p>' })
-  assert.equal(p.readies, 1)
-  const empty = threadPage()
-  empty.send({ type: 'doc', title: 'Empty', parts: 0 })
-  assert.equal(empty.readies, 1)
-})

@@ -1,26 +1,26 @@
 'use strict'
-// Mail HTML made safe and plain for the reviewer's HTML mode (and the plugin's own reader page).
+// Mail HTML made safe and plain for the mail window's Reader view (drawn by the overlay kit's renderer).
 //
 // Mail HTML is hostile input: anyone can send the person a mail. So nothing of it is passed on as
 // markup. It is tokenized and built into a small tree here (no dependency: a plain tokenizer of the
 // HTML syntax and a tree builder with the implicit-close rules mail needs), and the output is
-// written fresh from that tree: only the tags of the reviewer's allow-list, every text and every
+// written fresh from that tree: only the tags of the kit renderer's allow-list, every text and every
 // attribute value escaped, and only the few attributes this file sets itself:
 //
 // - tags: h1-h6, p, br, hr, ul, ol, li, pre, code, blockquote, table, thead, tbody, tr, th, td, a,
 //   img, strong, em, s, u, sub, sup, span, div, details, summary, figure, figcaption, dl, dt, dd
-//   (`ccc guide plugins`, "The reviewer service"). b/i/strike/... are renamed to their kin; any
+//   (vendor/cc-kit/dist/cc-kit.js, ALLOWED_TAGS). b/i/strike/... are renamed to their kin; any
 //   other tag is unwrapped (its text kept) or, for code, styles, embedded documents, forms' controls
 //   and media, dropped with everything inside.
 // - attributes: `href` on a link (http, https or mailto only, normalised by URL; a link inside a
 //   link loses its own), `data-asset` + `alt` + `title` on an image, `colspan` / `rowspan` on a
 //   data table's cells, `title` (cut). No class, id, style, event handler or anything else of the
 //   mail's survives.
-// - images: never loaded from here. A `cid:` image (a part of the mail itself) becomes a reviewer
+// - images: never loaded from here. A `cid:` image (a part of the mail itself) becomes a window
 //   asset when the caller downloaded it (`o.cid`). An http(s) image (0.6.0) is never a link: in the
 //   mail layout (`o.remote.mode` 'placeholder') it is `<img data-asset="r…" class="mail-remote">`
-//   naming the asset the host may load later (images.remoteAssetId of its URL), which the reviewer
-//   shows as a dashed chip with the alt text until the asset comes; elsewhere ('label') it is the
+//   naming the asset the host may load later (images.remoteAssetId of its URL), which the kit's renderer
+//   shows as a dashed box with the alt text until the asset comes; elsewhere ('label') it is the
 //   "[image: alt]" text, or the picture when the host loaded it already (`o.remote.loaded`). A 1x1
 //   one is a tracking pixel and dropped altogether; a logo, an avatar or a tiny one is `mail-minor`
 //   (hidden until loaded) or, as a label, dropped; a tiny one whose alt is a symbol (Jira's "→") is
@@ -43,7 +43,8 @@
 // Safety does not depend on this parser agreeing with a browser's: whatever it makes of the input,
 // the output holds only allow-listed elements and escaped text, so a browser's parse of the output
 // cannot differ from what was meant (the parser differential behind mutation XSS has nothing to work
-// on). The reviewer sanitizes again (a second wall), and its page runs no inline script.
+// on). The kit's renderer sanitizes again (a second wall: an inert parse, its allow-list walk, fresh
+// elements, never innerHTML), and the window's page runs no inline script.
 //
 // Bounded: at most 2,000,000 characters of input (the rest is cut, with a line saying so), 200
 // levels of nesting (deeper elements are flattened, their text kept), 100,000 nodes.
@@ -52,8 +53,8 @@ const { esc, decode } = require('./entities')
 const { sha } = require('./util')
 
 /**
- * The reviewer asset id of a remote picture: `r` and a hash of its URL (letters and digits, as the
- * reviewer's ids are). The same URL twice in a mail is one asset; the host's loader names the
+ * The window's asset id of a remote picture: `r` and a hash of its URL (letters and digits, within the
+ * kit renderer's asset ids). The same URL twice in a mail is one asset; the host's loader names the
  * picture it fetched with the same id, so it fills every placeholder of that URL.
  */
 const remoteAssetId = (url) => `r${sha(url, 20)}`
@@ -71,7 +72,7 @@ const ALLOWED = new Set([
   'table', 'thead', 'tbody', 'tr', 'th', 'td', 'a', 'img', 'strong', 'em', 's', 'u', 'sub', 'sup',
   'span', 'div', 'details', 'summary', 'figure', 'figcaption', 'dl', 'dt', 'dd',
 ])
-// Kin of allowed tags: the meaning stays, the tag is one the reviewer keeps.
+// Kin of allowed tags: the meaning stays, the tag is one the kit's renderer keeps.
 const RENAME = {
   b: 'strong', i: 'em', strike: 's', del: 's', ins: 'u', tt: 'code', kbd: 'code', samp: 'code', var: 'em', cite: 'em',
   dfn: 'em', mark: 'strong', center: 'div', section: 'div', article: 'div', header: 'div', footer: 'div', main: 'div',
@@ -396,7 +397,7 @@ function parse(html, o = {}) {
 
 /**
  * The href a link may keep: an absolute http(s) or mailto address, normalised by URL; null for
- * javascript:, data:, file:, a relative link (it has nowhere to go from the reviewer's page), a
+ * javascript:, data:, file:, a relative link (it has nowhere to go from the window's page), a
  * user:password one, and anything with a control character (`java\tscript:` is read past by
  * browsers).
  */
@@ -539,8 +540,8 @@ const HEADING = /^h[1-6]$/
  * @param {number} [o.headingShift] added to heading levels (default 2: a message card sits under the
  *   thread's h1 and the message's h2)
  * @param {{ mode?: 'placeholder' | 'label', loaded?: (id: string) => boolean }} [o.remote] how a
- *   remote picture is written: 'placeholder' (the reviewer's mail layout: an asset image that shows as
- *   a chip until loaded) or 'label' (the default: its alt as text, unless `loaded(id)` says the host
+ *   remote picture is written: 'placeholder' (the window's mail layout: an asset image that shows as
+ *   a dashed box until loaded) or 'label' (the default: its alt as text, unless `loaded(id)` says the host
  *   has it, then the picture)
  * @param {boolean} [o.mail] mark call-to-action links `mail-cta` (the mail layout's button)
  * @param {boolean} [o.foldFooter] fold the sender's footer (default true)
@@ -870,8 +871,8 @@ function image(n, x, c) {
     const loaded = c.remote.has(id) && c.loaded(id)
     if (!loaded) c.remoteImages++
     if (c.placeholder) {
-      // The reviewer draws an image whose asset it has not got as a chip with its alt text, and fills
-      // it in place when update() brings the asset (no link: the picture is not the sender's page).
+      // The kit's renderer draws an image whose asset it has not got as a dashed box with its alt text, and
+      // fills it in place when a Show images press brings the asset (no link: the picture is not the sender's page).
       const a = esc(alt || 'image')
       return `<img data-asset="${esc(id)}" alt="${a}" title="${a}" class="mail-remote${minor ? ' mail-minor' : ''}">`
     }
@@ -898,11 +899,11 @@ function cidKey(raw) {
   return s && s.length <= 500 ? s : null
 }
 
-// ---- the original mode (0.6.0: the reviewer's Original view) ----
+// ---- the original mode (0.6.0; since 0.8.0 the mail window's Original view) ----
 //
-// The mail as its sender laid it out, for the reviewer's Original view (feature 'original'), which
-// shows it in a frame that runs no script and loads nothing from the network (no allow-scripts, no
-// allow-same-origin, its own CSP: images from data: only). This is the second wall, so the frame's
+// The mail as its sender laid it out, for the window's Original view, which shows it in the overlay kit's
+// frame (vendor/cc-kit `mountOriginal`) that runs no script and loads nothing from the network (sandbox
+// `allow-popups` only: no allow-scripts, no allow-same-origin; its own CSP: images from data: only). This is the second wall, so the frame's
 // rules are not the only thing between a hostile mail and the person:
 //
 // - kept: layout tables and their presentational attributes (width, bgcolor, cellpadding, align...),
@@ -941,7 +942,7 @@ const ORIGINAL_ATTRS = new Set([
 ])
 const MAX_ORIGINAL_ATTR = 1000
 const DATA_IMAGE = /^data:image\/(?:png|jpeg|gif|webp);base64,[A-Za-z0-9+/]+={0,2}$/
-const MAX_DATA_IMAGE = 1000000 // the reviewer's cap on one asset's data: URL
+const MAX_DATA_IMAGE = 1000000 // one picture's data: URL, as images.js MAX_DATAURL_CHARS (one page message)
 
 /**
  * A mail body in the original mode (see above): `{ html, usedCids, remote, truncated }`, or null when
@@ -1040,7 +1041,7 @@ function originalImage(n, c) {
 const BLOCK = new Set(['p', 'div', 'br', 'tr', 'li', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'blockquote', 'table', 'hr', 'pre', 'ul', 'ol', 'dl', 'dt', 'dd', 'section', 'article', 'header', 'footer', 'center', 'address', 'figure', 'figcaption', 'details', 'summary'])
 
 /**
- * A mail's HTML as plain text (the reviewer's text mode, `ccc gmail show`, Discuss): blocks on their
+ * A mail's HTML as plain text (`ccc gmail show`, Discuss, the window's Ask): blocks on their
  * own lines, list items with "- ", a link as `text <url>` when the text is not the address, hidden
  * parts and images left out (with `o.alts`, an image is its alt text), quoted history kept but marked.
  */

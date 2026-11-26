@@ -30,10 +30,20 @@ test('the manifest: id, api, entry points and files exist', () => {
     assert.ok(fs.existsSync(path.join(ROOT, p.entry)))
     assert.ok(fs.existsSync(path.join(ROOT, p.icon)))
   }
-  assert.deepEqual(manifest.services.uses, { triage: 1, reviewer: 1, jira: 1 })
+  assert.deepEqual(manifest.services.uses, { triage: 1, jira: 1 })
   assert.deepEqual(manifest.services.provides, { 'inbox-feed': 2 })
-  assert.equal(manifest.version, '0.7.0')
+  assert.equal(manifest.version, '0.8.0')
   assert.equal(manifest.contributes.cli[0].name, 'gmail')
+})
+
+test('the mail window (0.8.0): one copy per view, guest-aware, no reviewer and no Reviewer wording', () => {
+  assert.deepEqual(manifest.overlays, { perView: true })
+  assert.deepEqual(manifest.guests, { aware: true })
+  assert.ok(!('reviewer' in manifest.services.uses))
+  assert.doesNotMatch(manifest.description, /reviewer/i)
+  // The window's page is shipped (the overlay file the host starts).
+  assert.ok(fs.existsSync(path.join(ROOT, 'panels/thread.html')))
+  assert.match(fs.readFileSync(path.join(ROOT, 'dist/host.js'), 'utf8'), /file: 'panels\/thread\.html'/)
 })
 
 test('the settings schema: no regex anywhere; the secret field top-level, no default, only allowed keywords', () => {

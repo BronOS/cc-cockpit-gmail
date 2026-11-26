@@ -1,14 +1,14 @@
 'use strict'
 // Mail from Jira (0.2.0): which mail is Jira's and about which issue, the triage hints (moved =
-// noise, Done = fyi, a mention on my open issue = floor action), the lookup cache, and the issue
-// below the mail in the thread view, all through a fake bronos.jira `jira` service. Without the
-// service the plugin behaves as 0.1.0.
+// noise, Done = fyi, a mention on my open issue = floor action), the lookup cache, and (0.8.0, D13) the
+// mail window announcing the issue key for the Jira plugin's part, or a Linked issue chip on an app
+// without parts, all through a fake bronos.jira `jira` service. Without the service the plugin behaves as 0.1.0.
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const host = require('../dist/host')
 const J = require('../dist/lib/jira')
 const { esc } = require('../dist/lib/entities')
-const { fakeGmail, fakeOAuth, fakeCtx, fakeTriage, fakeJiraService, tokens, fixture, picture, NOW, T, JIRA_SITE } = require('./fakes')
+const { fakeGmail, fakeOAuth, fakeCtx, fakeTriage, fakeJiraService, kitView, tokens, fixture, NOW, T, JIRA_SITE, OWNER, WRITER, READER } = require('./fakes')
 
 const CLIENT_FILE = JSON.stringify(fixture('client_secret.json'))
 const JIRA = 'Acme Jira <jira@acme.atlassian.net>'
@@ -72,9 +72,9 @@ function boot(opts = {}) {
   const oauth = fakeOAuth(reg)
   const jira = opts.jira === null ? null : opts.jira || fakeJiraService({ issues: ISSUES })
   const triage = fakeTriage()
-  const ctx = fakeCtx({ project: {}, oauth, triage, reviewer: opts.reviewer, jira })
+  const ctx = fakeCtx({ project: {}, oauth, triage, jira, oldApp: opts.oldApp })
   let clock = NOW
-  const h = host._start(ctx, { setInterval: () => 0, clearInterval: () => {}, fetch: gmail.fetch, now: () => clock, setTimeout: () => 0, clearTimeout: () => {}, cliWaitMs: 3000, imageWaitMs: 50, jiraLookupWaitMs: opts.lookupWaitMs, jiraViewWaitMs: opts.viewWaitMs })
+  const h = host._start(ctx, { setInterval: () => 0, clearInterval: () => {}, fetch: gmail.fetch, now: () => clock, setTimeout: () => 0, clearTimeout: () => {}, cliWaitMs: 3000, imageWaitMs: 50, jiraLookupWaitMs: opts.lookupWaitMs, overlaySettleMs: 10 })
   return { gmail, ctx, h, jira, triage, tick: (ms) => (clock += ms) }
 }
 
@@ -205,42 +205,6 @@ test('lookups: cached with a TTL, asked again for a newer mail, bounded in time,
   assert.equal(calls.length - before, J.MAX_STARTED)
 })
 
-test('the section below the mail: headings two levels down, a link to the issue, the facts for the aside', () => {
-  assert.equal(J.shiftHeadings('<h1>a</h1><h2 class="x">b</h2><h5>c</h5><h6>d</h6><hr>'), '<h3>a</h3><h4 class="x">b</h4><h6>c</h6><h6>d</h6><hr>')
-  const doc = J.checkDocument({ html: '<div class="card"><h1>ABC-1: x</h1></div>', assets: [] }, 1000, new Set())
-  const s = J.jiraSection({ key: 'ABC-1', url: `${JIRA_SITE}/browse/ABC-1`, issue: { status: 'Done', done: true, priority: 'High', assignee: 'Oleg <Example>', mine: true }, doc, esc })
-  assert.equal(s.html, `<h2>Jira issue <a href="${JIRA_SITE}/browse/ABC-1">ABC-1</a></h2>\n<div class="card"><h3>ABC-1: x</h3></div>`)
-  assert.match(s.aside, /<dt>Status<\/dt><dd><span class="lozenge lozenge-success">Done<\/span><\/dd>/)
-  assert.match(s.aside, /<span class="person">Oleg &lt;Example&gt;<\/span> <span class="muted">\(you\)<\/span>/)
-  const failed = J.jiraSection({ key: 'ABC-1', url: 'javascript:alert(1)', issue: null, doc: null, note: 'jira: busy <now>', esc })
-  assert.equal(failed.html, '<h2>Jira issue ABC-1</h2>\n<p class="muted"><em>The issue is not shown here: jira: busy &lt;now&gt;.</em></p>')
-  assert.equal(failed.aside, '')
-})
-
-test('checkDocument: what another plugin sent is checked (html budget, picture data URLs, asset ids)', () => {
-  assert.match(J.checkDocument(null, 10, new Set()).error, /no document/)
-  assert.match(J.checkDocument({ html: 'x'.repeat(11) }, 10, new Set()).error, /too long/)
-  const png = `data:image/png;base64,${picture('png', 30).toString('base64')}`
-  const r = J.checkDocument(
-    {
-      html: '<p>x</p>',
-      assets: [
-        { id: 'att1', name: 'a.png', mime: 'image/png', dataUrl: png },
-        { id: 'img00', dataUrl: png },
-        { id: 'att2', dataUrl: 'data:image/svg+xml;base64,PHN2Zz4=' },
-        { id: '../x', dataUrl: png },
-        { id: 'att3', dataUrl: 'https://example.com/x.png' },
-        { id: 'att4', dataUrl: png, name: 7 },
-      ],
-    },
-    1000,
-    new Set(['img00']),
-  )
-  assert.deepEqual(r.assets.map((a) => [a.id, a.mime, a.name]), [['att1', 'image/png', 'a.png'], ['att4', 'image/png', 'att4']])
-})
-
-// ---- the host ----
-
 test('without the jira service: no hint, no jira field, no call (as 0.1.0)', async () => {
   const b = await signedIn({ jira: null })
   const items = lastItems(b.triage)
@@ -294,250 +258,103 @@ test('a Jira that is not configured: site() not ready, so no hint and no lookup'
   await b.h.stop()
 })
 
-test('the thread view of a Jira mail: the issue below the mail, its facts in the aside, its picture as an asset', async () => {
-  const calls = []
-  const reviewer = { annotate: async (spec) => (calls.push(spec), { opened: true }) }
-  const b = await signedIn({ reviewer })
-  await b.ctx.sendPanel({ type: 'open', id: ID.mention })
-  assert.equal(calls.length, 1)
-  const c = calls[0]
-  const at = c.html.indexOf(`<h2>Jira issue <a href="${JIRA_SITE}/browse/ABC-2">ABC-2</a></h2>`)
-  assert.ok(at > c.html.indexOf('mentioned you on a work item'), 'below the mail')
-  assert.match(c.html.slice(at), /<div class="card"><h3>ABC-2: Summary of ABC-2<\/h3><\/div>\n<h4>Description<\/h4>/)
-  assert.match(c.aside, /<dt>Jira issue<\/dt><dd><a href="https:\/\/acme\.atlassian\.net\/browse\/ABC-2">ABC-2<\/a><\/dd><dt>Status<\/dt><dd><span class="lozenge lozenge-info">In Progress<\/span><\/dd><dt>Priority<\/dt><dd>High<\/dd><dt>Assignee<\/dt><dd><span class="person">Oleg Example<\/span> <span class="muted">\(you\)<\/span>/)
-  assert.deepEqual(c.assets.map((a) => a.id), ['att501'])
-  const doc = b.jira.calls.find((x) => x[0] === 'document')
-  assert.deepEqual(doc, ['document', 'ABC-2', { maxHtmlBytes: 800000, maxImages: 7, maxImageChars: 3.5 * 1024 * 1024, waitMs: 8000 }])
-  await b.h.stop()
-})
+// ---- the mail window (0.8.0, D13): the issue key announced, never drawn here ----
 
-test('the thread view finds the issue from a body link when the subject has no key', async () => {
-  const calls = []
-  const b = await signedIn({ reviewer: { annotate: async (spec) => (calls.push(spec), {}) } })
-  await b.ctx.sendPanel({ type: 'open', id: ID.link })
-  assert.match(calls[0].html, /<h2>Jira issue <a href="https:\/\/acme\.atlassian\.net\/browse\/OPS-7">OPS-7<\/a><\/h2>/)
-  await b.h.stop()
-})
+/** Open a row's window from the panel, connect the copies, and wait until each has the mail. */
+async function openWin(b, id, ...copies) {
+  const n = b.ctx.overlays.length
+  await b.ctx.sendPanel({ type: 'open', id })
+  const o = b.ctx.overlays[n]
+  for (const c of copies) o.connect(c)
+  for (const c of copies) await until(() => kitView(o, c.copy).phase === 'ready')
+  return o
+}
 
-test('the thread view degrades: a failing document leaves the mail with a short note (the facts stay)', async () => {
-  const calls = []
-  const b = await signedIn({ reviewer: { annotate: async (spec) => (calls.push(spec), {}) }, jira: fakeJiraService({ issues: ISSUES, docError: 'jira: busy (issue documents: 1 at a time, 3 waiting); try again shortly' }) })
-  await b.ctx.sendPanel({ type: 'open', id: ID.mention })
-  assert.match(calls[0].html, /<p class="muted"><em>The issue is not shown here: jira: busy \(issue documents: 1 at a time, 3 waiting\); try again shortly\.<\/em><\/p>/)
-  assert.match(calls[0].aside, /<dt>Status<\/dt>/)
-  assert.equal(calls[0].assets, undefined)
-  assert.ok(b.ctx.logs.some(([lvl, t]) => lvl === 'warn' && /the issue ABC-2 with the mail: jira: busy/.test(t)))
+test('announce carries only issue keys, never the body', async () => {
+  const b = await signedIn()
+  const o = await openWin(b, ID.mention, OWNER)
+  assert.deepEqual(o.announced, { kind: 'mail', refs: ['ABC-2'] })
+  const said = JSON.stringify(o.announced)
+  for (const word of ['mentioned you', 'Rotate keys', 'please check', 'Ann Smith', 'me@example.com']) assert.ok(!said.includes(word), word)
+  // The parts draw the issue: no chip on an app that has them.
+  assert.equal(kitView(o, 'c-owner').state.chip, null)
+  // A body link when the subject has no key.
+  const link = await openWin(b, ID.link, OWNER)
+  assert.deepEqual(link.announced, { kind: 'mail', refs: ['OPS-7'] })
+  // Other mail, or no Jira in the project: nothing announced.
+  const plain = await openWin(b, T.t1, OWNER)
+  assert.equal(plain.announced, undefined)
   await b.h.stop()
-})
-
-test('the thread view does not wait forever for Jira', async () => {
-  const calls = []
-  const b = await signedIn({ reviewer: { annotate: async (spec) => (calls.push(spec), {}) }, jira: fakeJiraService({ issues: ISSUES, docDelay: 500 }), viewWaitMs: 20 })
-  const t0 = Date.now()
-  await b.ctx.sendPanel({ type: 'open', id: ID.mention })
-  assert.ok(Date.now() - t0 < 400)
-  assert.match(calls[0].html, /The issue is not shown here: the Jira plugin did not answer in time\./)
-  await b.h.stop()
-})
-
-test('the thread view of other mail, or without the service, has no Jira section', async () => {
-  const calls = []
-  const b = await signedIn({ reviewer: { annotate: async (spec) => (calls.push(spec), {}) } })
-  await b.ctx.sendPanel({ type: 'open', id: T.t1 })
-  assert.doesNotMatch(calls[0].html, /Jira issue/)
-  const n = b.jira.calls.filter((c) => c[0] === 'document').length
-  assert.equal(n, 0)
-  await b.h.stop()
-  const calls2 = []
-  const c = await signedIn({ jira: null, reviewer: { annotate: async (spec) => (calls2.push(spec), {}) } })
-  await c.ctx.sendPanel({ type: 'open', id: ID.mention })
-  assert.doesNotMatch(calls2[0].html, /Jira issue/)
+  const c = await signedIn({ jira: null })
+  const none = await openWin(c, ID.mention, OWNER)
+  assert.equal(none.announced, undefined)
+  assert.equal(kitView(none, 'c-owner').state.chip, null)
   await c.h.stop()
 })
 
-test('the text fallback of the reviewer gets one line about the issue', async () => {
-  const calls = []
-  const reviewer = {
-    annotate: async (spec) => {
-      calls.push(spec)
-      if (spec.html) throw new Error('reviewer: html is not supported')
-      return {}
-    },
+test('no addSources and no jira.document call', async () => {
+  // The source: Gmail never widens a window's sources and never asks Jira for a document to draw.
+  const fs = require('node:fs')
+  const path = require('node:path')
+  const files = [path.join(__dirname, '../dist/host.js'), ...fs.readdirSync(path.join(__dirname, '../dist/lib')).map((f) => path.join(__dirname, '../dist/lib', f))]
+  for (const f of files) {
+    const code = fs.readFileSync(f, 'utf8').replace(/^\s*\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '')
+    assert.doesNotMatch(code, /addSources/, f)
+    assert.doesNotMatch(code, /\.document\(/, f)
   }
-  const b = await signedIn({ reviewer })
-  await b.ctx.sendPanel({ type: 'open', id: ID.done })
-  assert.equal(calls.length, 2)
-  assert.match(calls[1].text, /^Jira issue ABC-3: Summary of ABC-3 \(Done, High, assigned to Oleg Example \(you\)\) https:\/\/acme\.atlassian\.net\/browse\/ABC-3\n\n/)
-  await b.h.stop()
-})
-
-// ---- beside the mail (cc-cockpit 0.9.3: the reviewer's companion) ----
-
-/** A reviewer with features(): `companion` says whether it lists the companion; `refuse` rejects a call with one. */
-function companionReviewer({ companion = true, refuse = null } = {}) {
-  const calls = []
-  return {
-    calls,
-    features: async () => (companion ? ['companion'] : []),
-    annotate: async (spec) => {
-      calls.push(spec)
-      if (refuse && spec.companion) throw new Error(refuse)
-      return { opened: true }
-    },
-  }
-}
-
-test('a reviewer with companion: the issue beside the mail, its own facts, the mail alone in html and aside', async () => {
-  const reviewer = companionReviewer()
-  const b = await signedIn({ reviewer })
-  await b.ctx.sendPanel({ type: 'open', id: ID.mention })
-  assert.equal(reviewer.calls.length, 1)
-  const c = reviewer.calls[0]
-  assert.doesNotMatch(c.html, /Jira issue/) // nothing below the mail
-  assert.doesNotMatch(c.aside, /<dt>Jira issue<\/dt>/) // the mail's details only
-  assert.equal(c.assets, undefined) // the mail has no pictures; the issue's go with the companion
-  assert.deepEqual(Object.keys(c.companion).sort(), ['assets', 'facts', 'html', 'label', 'title', 'url', 'urlLabel'])
-  assert.equal(c.companion.title, 'ABC-2: Summary of ABC-2')
-  // The column header bars: "Mail" / "Open in Gmail ↗" and "Jira · ABC-2" / "Open in Jira ↗".
-  assert.deepEqual([c.label, c.urlLabel, c.companion.label, c.companion.urlLabel], ['Mail', 'Gmail', 'Jira · ABC-2', 'Jira'])
-  assert.equal(c.companion.url, `${JIRA_SITE}/browse/ABC-2`)
-  assert.match(c.companion.html, /^<div class="card"><h1>ABC-2: Summary of ABC-2<\/h1><\/div>/) // as Jira sent it, h1 kept
-  assert.equal(c.companion.facts, '<dl class="facts"><dt>Status</dt><dd>In Progress</dd></dl>') // the document's own
-  assert.deepEqual(c.companion.assets.map((a) => a.id), ['att501'])
-  // Asked with the larger html budget: beside the mail it does not share the mail's 2 MiB.
-  const doc = b.jira.calls.find((x) => x[0] === 'document')
-  assert.deepEqual(doc, ['document', 'ABC-2', { maxHtmlBytes: 2000000, maxImages: 7, maxImageChars: 3.5 * 1024 * 1024, waitMs: 8000 }])
-  await b.h.stop()
-})
-
-test('a companion without the document\'s own facts gets the ones made from issue()', async () => {
-  const reviewer = companionReviewer()
-  const b = await signedIn({ reviewer, jira: fakeJiraService({ issues: ISSUES, docs: { 'ABC-2': { aside: undefined, title: '  ' } } }) })
-  await b.ctx.sendPanel({ type: 'open', id: ID.mention })
-  const c = reviewer.calls[0].companion
-  assert.equal(c.title, 'Jira issue ABC-2')
-  assert.match(c.facts, /<dt>Status<\/dt><dd><span class="lozenge lozenge-info">In Progress<\/span><\/dd>/)
-  await b.h.stop()
-})
-
-test('the picture budget is shared: the issue\'s pictures beside the mail fit with the mail\'s', async () => {
-  const pic = (id) => ({ id, name: `${id}.png`, mime: 'image/png', dataUrl: `data:image/png;base64,${'A'.repeat(900000)}` })
-  const many = Array.from({ length: 12 }, (_, i) => pic(`att${i}`))
-  const reviewer = companionReviewer()
-  const b = await signedIn({ reviewer, jira: fakeJiraService({ issues: ISSUES, docs: { 'ABC-2': { assets: many } } }) })
-  await b.ctx.sendPanel({ type: 'open', id: ID.mention })
-  const c = reviewer.calls[0]
-  const total = [...(c.assets || []), ...c.companion.assets].reduce((n, a) => n + a.dataUrl.length, 0)
-  assert.ok(total <= 7.5 * 1024 * 1024, String(total))
-  assert.ok(c.companion.assets.length >= 1 && c.companion.assets.length < many.length)
-  await b.h.stop()
-})
-
-test('an older reviewer (no features) or one without companion: the issue below the mail, as before', async () => {
-  for (const reviewer of [{ calls: [], annotate: async function (spec) { this.calls.push(spec); return {} } }, companionReviewer({ companion: false })]) {
-    const b = await signedIn({ reviewer })
-    await b.ctx.sendPanel({ type: 'open', id: ID.mention })
-    const c = reviewer.calls[0]
-    assert.equal(c.companion, undefined)
-    assert.equal(c.label, undefined) // no header bars without a companion
-    assert.match(c.html, /<h2>Jira issue <a href="https:\/\/acme\.atlassian\.net\/browse\/ABC-2">ABC-2<\/a><\/h2>/)
-    assert.deepEqual(b.jira.calls.find((x) => x[0] === 'document')[2].maxHtmlBytes, 800000)
+  // At run time, on an app with parts and one without.
+  for (const oldApp of [false, true]) {
+    const b = await signedIn({ oldApp })
+    const added = []
+    const start = b.ctx.overlay.start
+    b.ctx.overlay.start = (spec) => {
+      const handle = start(spec)
+      handle.addSources = (...a) => added.push(a)
+      return handle
+    }
+    await openWin(b, ID.mention, OWNER)
+    await openWin(b, ID.link, OWNER)
+    assert.deepEqual(added, [])
+    assert.deepEqual(b.jira.calls.filter((c) => c[0] === 'document'), [])
     await b.h.stop()
   }
 })
 
-test('a refused companion call is tried once more with the issue below the mail; a failed document goes below with its note', async () => {
-  const reviewer = companionReviewer({ refuse: 'reviewer: companion.html is larger than 2 MiB' })
-  const b = await signedIn({ reviewer })
-  await b.ctx.sendPanel({ type: 'open', id: ID.mention })
-  assert.equal(reviewer.calls.length, 2)
-  assert.ok(reviewer.calls[0].companion)
-  assert.equal(reviewer.calls[1].companion, undefined)
-  assert.equal(reviewer.calls[1].label, undefined)
-  assert.match(reviewer.calls[1].html, /<h2>Jira issue /)
-  assert.ok(b.ctx.logs.some(([, t]) => /reviewer refused the issue beside/.test(t)))
+test('without parts the chip opens the issue; a guest\'s click is refused', async () => {
+  const b = await signedIn({ oldApp: true })
+  const o = await openWin(b, ID.mention, OWNER, WRITER, READER)
+  assert.equal(o.announced, undefined)
+  assert.deepEqual(kitView(o, 'c-owner').state.chip, { key: 'ABC-2', canOpen: true })
+  assert.deepEqual(kitView(o, 'c-write').state.chip, { key: 'ABC-2', canOpen: false })
+  assert.deepEqual(kitView(o, 'c-read').state.chip, { key: 'ABC-2', canOpen: false })
+  // A guest's click, one with no or a malformed `from`, and a key the window did not find: refused.
+  o.send({ type: 'openIssue', key: 'ABC-2' }, WRITER)
+  o.send({ type: 'openIssue', key: 'ABC-2' }, READER)
+  o.send({ type: 'openIssue', key: 'ABC-2' })
+  o.send({ type: 'openIssue', key: 'ABC-2' }, { view: 'desktop', copy: 'c-owner' })
+  o.send({ type: 'openIssue', key: 'XYZ-9' }, OWNER)
+  await new Promise((r) => setTimeout(r, 30))
+  assert.deepEqual(b.jira.calls.filter((c) => c[0] === 'openIssue'), [])
+  assert.deepEqual(b.ctx.external, [])
+  // The owner's: the Jira plugin's own window.
+  o.send({ type: 'openIssue', key: 'ABC-2' }, OWNER)
+  await until(() => b.jira.calls.some((c) => c[0] === 'openIssue'))
+  assert.equal(b.jira.calls.find((c) => c[0] === 'openIssue')[1], 'ABC-2')
+  assert.deepEqual(b.ctx.external, [])
   await b.h.stop()
-  // A document asked for beside the mail that is too long for below it: the note says so.
-  const big = companionReviewer({ refuse: 'reviewer: no' })
-  const c = await signedIn({ reviewer: big, jira: fakeJiraService({ issues: ISSUES, docs: { 'ABC-2': { html: `<p>${'x'.repeat(900000)}</p>` } } }) })
-  await c.ctx.sendPanel({ type: 'open', id: ID.mention })
-  assert.equal(big.calls[0].companion.html.length, 900007)
-  assert.match(big.calls[1].html, /The issue is not shown here: the issue is too long to show below the mail\./)
+  // A Jira without openIssue (service v1): the issue's page in the clicking view's browser.
+  const c = await signedIn({ oldApp: true, jira: fakeJiraService({ issues: ISSUES, noOpenIssue: true }) })
+  const o2 = await openWin(c, ID.mention, OWNER)
+  o2.send({ type: 'openIssue', key: 'ABC-2' }, OWNER)
+  await until(() => c.ctx.external.length === 1)
+  assert.deepEqual(c.ctx.external, [`${JIRA_SITE}/browse/ABC-2`])
+  assert.deepEqual(c.ctx.externalOpts, [{ view: 'desktop' }])
   await c.h.stop()
-  // No document at all: no companion call, the issue's section below with its note.
-  const failing = companionReviewer()
-  const d = await signedIn({ reviewer: failing, jira: fakeJiraService({ issues: ISSUES, docError: 'jira: busy' }) })
-  await d.ctx.sendPanel({ type: 'open', id: ID.mention })
-  assert.equal(failing.calls.length, 1)
-  assert.equal(failing.calls[0].companion, undefined)
-  assert.match(failing.calls[0].html, /The issue is not shown here: jira: busy\./)
+  // An app with announce but no ctx.overlay.part: no part can draw the issue, so the chip.
+  const d = await signedIn()
+  delete d.ctx.overlay.part
+  const o3 = await openWin(d, ID.mention, OWNER)
+  assert.equal(o3.announced, undefined)
+  assert.deepEqual(kitView(o3, 'c-owner').state.chip, { key: 'ABC-2', canOpen: true })
   await d.h.stop()
-})
-
-test('Jira off: no companion even from a reviewer that has one (features are asked for the mail layout)', async () => {
-  let asked = 0
-  const calls = []
-  const reviewer = { features: async () => (asked++, ['companion']), annotate: async (spec) => (calls.push(spec), {}) }
-  const b = await signedIn({ reviewer, jira: null })
-  await b.ctx.sendPanel({ type: 'open', id: ID.mention })
-  assert.equal(asked, 1)
-  assert.equal(calls[0].companion, undefined)
-  assert.equal(calls[0].kind, undefined, 'no mail layout without the feature')
-  await b.h.stop()
-})
-
-/** A cc-cockpit 0.13.0 reviewer: the mail layout, document buttons and update. */
-function mailReviewer(features = ['companion', 'prepare', 'type', 'mail', 'actions', 'update']) {
-  const r = { calls: [], updates: [], features: async () => features }
-  r.annotate = async (spec) => (r.calls.push(spec), { opened: true })
-  r.update = async (u) => (r.updates.push(u), { updated: true })
-  return r
-}
-
-test('mail layout: the related card from the Jira service, under the subject; the issue still below the mail', async () => {
-  const reviewer = mailReviewer(['mail', 'actions', 'update'])
-  const b = await signedIn({ reviewer })
-  await b.ctx.sendPanel({ type: 'open', id: ID.mention })
-  const c = reviewer.calls[0]
-  assert.equal(c.kind, 'mail')
-  assert.equal(c.aside, undefined, 'the mail layout has no details column')
-  assert.match(c.html, /^<h1>\[Acme\] \(ABC-2\) Rotate keys<\/h1>\n<div class="mail-related"><span class="mail-badge">JIRA<\/span><div class="mail-related-main"><div class="mail-related-title" title="ABC-2 Summary of ABC-2">ABC-2 · Summary of ABC-2<\/div><div class="mail-related-meta">In Progress · Bug · Oleg Example \(you\)<\/div><\/div><a class="mail-related-open" href="https:\/\/acme\.atlassian\.net\/browse\/ABC-2">Open in Jira<\/a><\/div>/)
-  assert.match(c.html, /<h2>Jira issue <a href="https:\/\/acme\.atlassian\.net\/browse\/ABC-2">ABC-2<\/a><\/h2>/)
-  await b.h.stop()
-})
-
-test('mail layout: without an issue lookup the card comes from the mail (its subject, its status move); beside a companion the aside stays', async () => {
-  const reviewer = mailReviewer()
-  // Jira knows no ABC-1 here: the lookup fails, the mail's own words remain.
-  const moved = '<p>Oleg Example changed the status</p><p>Status: To Do <img src="https://acme.atlassian.net/images/arrow.png" alt="&amp;#x2192;" width="16" height="16"> In Progress</p>'
-  const id = '18f0a1b2c3d4e5c1'
-  const extraThreads = { [id]: thread(id, msg(id, { subject: '[Acme] (ABC-1) Checkout fails', snippet: 'moved', html: moved })) }
-  const b = await signedIn({ reviewer, extraThreads, jira: fakeJiraService({ issues: {}, docError: 'jira: busy' }) })
-  await b.ctx.sendPanel({ type: 'open', id })
-  const c = reviewer.calls[reviewer.calls.length - 1]
-  assert.equal(c.kind, 'mail')
-  assert.match(c.html, /<div class="mail-related-title" title="ABC-1 Checkout fails">ABC-1 · Checkout fails<\/div><div class="mail-related-meta">To Do <span class="mail-arrow">→<\/span> <span class="mail-status-to">In Progress<\/span><\/div>/)
-  assert.match(c.html, /Status: To Do {1,2}→ {1,2}In Progress/, 'the arrow picture reads as its (twice escaped) alt')
-  await b.h.stop()
-  // Beside the issue (a companion), the mail keeps its details column.
-  const r2 = mailReviewer()
-  const d = await signedIn({ reviewer: r2 })
-  await d.ctx.sendPanel({ type: 'open', id: ID.mention })
-  assert.ok(r2.calls[0].companion)
-  assert.equal(r2.calls[0].kind, 'mail')
-  assert.match(r2.calls[0].aside, /<dl class="facts">/)
-  await d.h.stop()
-})
-
-test('checkDocument: the title made one line (else Jira issue KEY), the aside only as a string within budget', () => {
-  const ok = J.checkDocument({ key: 'ABC-1', title: ' ABC-1:\n Fix ', html: '<p>x</p>', aside: '<dl></dl>' }, 1000, new Set())
-  assert.equal(ok.title, 'ABC-1: Fix')
-  assert.equal(ok.aside, '<dl></dl>')
-  assert.equal(J.checkDocument({ key: 'ABC-1', html: '' }, 1000, new Set()).title, 'Jira issue ABC-1')
-  assert.equal(J.checkDocument({ key: 'not a key ABC-1', html: '' }, 1000, new Set()).title, 'Jira issue')
-  assert.equal(J.checkDocument({ html: '', aside: 'a'.repeat(90001) }, 1000, new Set()).aside, null)
-  assert.equal(J.checkDocument({ html: '', aside: 5 }, 1000, new Set()).aside, null)
-  assert.match(J.checkDocument({ html: 'a\0' }, 1000, new Set()).error, /NUL/)
-  const c = J.jiraCompanion({ key: 'ABC-1', checked: ok, assets: [], url: 'javascript:x', fallbackFacts: '<p>f</p>' })
-  assert.deepEqual(c, { title: 'ABC-1: Fix', html: '<p>x</p>', label: 'Jira · ABC-1', urlLabel: 'Jira', facts: '<dl></dl>' })
 })

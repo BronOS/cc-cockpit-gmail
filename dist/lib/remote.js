@@ -1,7 +1,8 @@
 'use strict'
 // A mail's remote pictures (0.6.0, design "Remote images"): fetched by this host, never by a page,
 // only when the person allows it (Remote images "Always", a sender on the always-show list, or Show
-// images on this mail), and handed to the reviewer as assets, as the mail's own `cid:` pictures are.
+// images on this mail), and handed to the mail window as assets (data: URLs the overlay kit's renderer and
+// Original frame draw), as the mail's own `cid:` pictures are.
 //
 // Remote pictures are how senders learn that a mail was opened (a unique URL per recipient), and a
 // URL in a mail is hostile input that can name any address, the person's router or a service on
@@ -16,9 +17,12 @@
 // - follows at most 3 redirects, each checked the same way;
 // - takes only image/png, jpeg, gif or webp, by the Content-Type and by the bytes themselves (SVG
 //   can carry script and is refused);
-// - is capped: 700 KiB a picture (the reviewer takes 1,000,000 characters of data URL per asset, and
-//   each asset is one page message), 5.5 MiB and 30 pictures a mail within what the reviewer's 8 MiB
-//   leave beside the mail's other pictures, 10 s a picture and 15 s for all of them.
+// - is capped: 700 KiB a picture (its data URL stays under images.js MAX_DATAURL_CHARS, 1,000,000
+//   characters: a Show images press hands each picture to the window's copies as one page message, and
+//   the app's page message cap is 1,040,384 characters), 5.5 MiB and 30 pictures a mail within what the
+//   mail's other pictures leave of the window's budget (the host's MAX_ASSETS, 30, and images.js
+//   MAX_TOTAL_CHARS, 7.5 MiB, which keep the window's state, sent to every copy, a bounded size), 10 s a
+//   picture and 15 s for all of them.
 //
 // Image proxy (the setting `imageProxy`, empty by default; no public proxy is built in): a template
 // such as `https://img.example.com/?url={url}`, `{url}` replaced by the picture's URL encoded. The
@@ -38,7 +42,7 @@ const { sniff, RASTER, MAX_IMAGE_BYTES, MAX_DATAURL_CHARS, MAX_TOTAL_CHARS } = r
 const USER_AGENT = 'Mozilla/5.0 (compatible)'
 const ACCEPT = 'image/png,image/jpeg,image/gif,image/webp'
 const MAX_REDIRECTS = 3
-const MAX_IMAGES = 30 // the reviewer's cap of assets a document has
+const MAX_IMAGES = 30 // the mail window's pictures (the host's MAX_ASSETS)
 const MAX_MAIL_BYTES = 5.5 * 1024 * 1024
 const IMAGE_TIMEOUT_MS = 10000
 const WAIT_MS = 15000
@@ -317,9 +321,9 @@ async function fetchImage(url, o = {}) {
 }
 
 /**
- * The pictures of `refs` (`[{ id, url, alt }]`, in document order, ids unique), as reviewer assets.
+ * The pictures of `refs` (`[{ id, url, alt }]`, in document order, ids unique), as the window's assets.
  * At most `maxCount` (default 30) are tried, CONCURRENCY at a time, each at most 700 KiB, all within
- * `budgetChars` of data URL (what the reviewer's budget leaves) and MAX_MAIL_BYTES; what is not there
+ * `budgetChars` of data URL (what the window's budget leaves) and MAX_MAIL_BYTES; what is not there
  * after `waitMs` is given up (its requests aborted). Never rejects.
  *
  * @returns {Promise<{ assets: { id, name, mime, dataUrl }[], failed: { url: string, message: string }[], skipped: number }>}

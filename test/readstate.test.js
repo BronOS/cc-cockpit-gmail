@@ -13,7 +13,7 @@ const { grantedScope, SCOPE, READONLY_SCOPE } = require('../dist/lib/oauth-clien
 const { readSettings } = require('../dist/lib/settings')
 const { runCli } = require('../dist/lib/cli')
 const { sha } = require('../dist/lib/util')
-const { fakeGmail, fakeOAuth, fakeCtx, fakeTriage, fakeSecrets, fakeStorage, tokens, fixture, json, NOW, T, CLIENT_ID } = require('./fakes')
+const { fakeGmail, fakeOAuth, fakeCtx, fakeTriage, fakeSecrets, fakeStorage, tokens, fixture, json, NOW, T, CLIENT_ID, OWNER } = require('./fakes')
 
 const CLIENT_FILE = JSON.stringify(fixture('client_secret.json'))
 
@@ -25,11 +25,10 @@ function boot(opts = {}) {
     project: opts.project === undefined ? { alertSenders: ['alerts@example.com'] } : opts.project,
     oauth,
     triage: opts.triage === undefined ? fakeTriage() : opts.triage,
-    reviewer: opts.reviewer === undefined ? { annotate: async () => ({ opened: true }) } : opts.reviewer,
     storage: opts.storage,
     secrets: opts.secrets,
   })
-  const h = host._start(ctx, { setInterval: () => 0, clearInterval: () => {}, fetch: gmail.fetch, now: () => NOW, setTimeout: () => 0, clearTimeout: () => {}, cliWaitMs: 3000 })
+  const h = host._start(ctx, { setInterval: () => 0, clearInterval: () => {}, fetch: gmail.fetch, now: () => NOW, setTimeout: () => 0, clearTimeout: () => {}, cliWaitMs: 3000, overlaySettleMs: 10 })
   return { gmail, oauth, ctx, h, reg }
 }
 
@@ -241,13 +240,22 @@ test('one thread of an alert group fails: only that one goes back, the notice co
   await h.stop()
 })
 
+/** Open a row's mail window from the panel and connect the owner's copy (seen: markReadOnOpen applies). */
+async function openSeen(ctx, id) {
+  const n = ctx.overlays.length
+  await ctx.sendPanel({ type: 'open', id })
+  ctx.overlays[n].connect(OWNER)
+}
+
 test('markReadOnOpen on: opening an unread thread marks it read; a read thread is not written', async () => {
   const { ctx, h, gmail } = await signedIn({ project: { alertSenders: ['alerts@example.com'], markReadOnOpen: true } })
-  await ctx.sendPanel({ type: 'open', id: T.t1 })
+  await openSeen(ctx, T.t1)
+  await until(() => gmail.state.modifies.length === 1)
   await h.writesIdle()
   assert.deepEqual(gmail.state.modifies, [{ id: T.t1, body: { removeLabelIds: ['UNREAD'] } }])
   assert.ok(ids(ctx.lastState(), 'read').includes(T.t1))
-  await ctx.sendPanel({ type: 'open', id: T.t3 })
+  await openSeen(ctx, T.t3)
+  await new Promise((r) => setTimeout(r, 20))
   await h.writesIdle()
   assert.equal(gmail.state.modifies.length, 1, 'already read: no call')
   // Discuss and `ccc gmail show` read the thread without marking it.
@@ -260,7 +268,8 @@ test('markReadOnOpen on: opening an unread thread marks it read; a read thread i
 
 test('markReadOnOpen off: opening leaves the thread unread in Gmail and in the lane', async () => {
   const { ctx, h, gmail } = await signedIn({ project: { alertSenders: ['alerts@example.com'], markReadOnOpen: false } })
-  await ctx.sendPanel({ type: 'open', id: T.t1 })
+  await openSeen(ctx, T.t1)
+  await new Promise((r) => setTimeout(r, 20))
   await h.writesIdle()
   assert.equal(writesOf(gmail).length, 0)
   assert.ok(ids(ctx.lastState(), 'unread').includes(T.t1))
@@ -271,7 +280,8 @@ test('markReadOnOpen off: opening leaves the thread unread in Gmail and in the l
 
 test('markReadOnOpen on an alert row marks the threads it shows read', async () => {
   const { ctx, h, gmail } = await signedIn({ project: { alertSenders: ['alerts@example.com'], markReadOnOpen: true } })
-  await ctx.sendPanel({ type: 'open', id: 'alert:HighCPU' })
+  await openSeen(ctx, 'alert:HighCPU')
+  await until(() => gmail.state.modifies.length === 2)
   await h.writesIdle()
   assert.deepEqual(gmail.state.modifies.map((m) => m.id).sort(), [T.a1, T.a2].sort())
   await h.stop()
@@ -340,8 +350,8 @@ test('a 0.2.0 sign-in in the host: lanes as before, the prompt to sign in again,
   await storage.set('signedIn', { client: sha(CLIENT_ID, 12) })
   const reg = first.reg
   const gmail = fakeGmail({ tokens: reg })
-  const ctx = fakeCtx({ project: { alertSenders: ['alerts@example.com'] }, oauth: first.oauth, triage: fakeTriage(), reviewer: { annotate: async () => ({ opened: true }) }, storage, secrets })
-  const h = host._start(ctx, { setInterval: () => 0, clearInterval: () => {}, fetch: gmail.fetch, now: () => NOW, setTimeout: () => 0, clearTimeout: () => {}, cliWaitMs: 3000 })
+  const ctx = fakeCtx({ project: { alertSenders: ['alerts@example.com'] }, oauth: first.oauth, triage: fakeTriage(), storage, secrets })
+  const h = host._start(ctx, { setInterval: () => 0, clearInterval: () => {}, fetch: gmail.fetch, now: () => NOW, setTimeout: () => 0, clearTimeout: () => {}, cliWaitMs: 3000, overlaySettleMs: 10 })
   await h.ready
   await h.pollNow('test', true)
   await ctx.sendPanel({ type: 'hello' })

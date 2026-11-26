@@ -12,24 +12,25 @@ function that can do nothing else. Since 0.3.0 it asks Google for `gmail.modify`
 - **Triage**: each lane is sorted by priority (urgent, action, fyi, noise), then the newest
   message. Alert groups are noise by the plugin's own hint; the rest is judged by Jev through
   jev-triage.
-- **Discuss with Claude**: click a row and the thread opens in the reviewer overlay as a clean
-  page (every message as a card, its pictures, its attachments listed), where you select text to
-  add notes and press Discuss (the Claude tab you are looking at) or New session.
-- **Mail reading layout** (0.6.0, with cc-cockpit 0.13.0 or later): the subject, then each message
-  with its sender, recipients and time in one header, the text in a 760 px reading column, the
-  sender's footer folded away, a card for the Jira issue of a Jira mail, and remote pictures only
-  when you ask (see "Remote images").
-- **Original view** (0.6.0, with cc-cockpit 0.13.0 or later): a mail opens as its sender designed
-  it (its layout tables, colours and struck-out values), in a sealed frame that runs no script and
-  loads nothing from the web; **Original | Reader** above the mail switches to the reading layout,
-  and the choice is remembered per sender (see "The thread view").
+- **The mail window** (0.8.0): click a row and the thread opens in Gmail's own window, in every view
+  of the project (your desktop, your browsers, and guests you let see Gmail). **Reader | Original**
+  switches between the clean reading layout and the mail as its sender designed it; **Details · Ask**
+  on the side hold the mail's details and a chat with Claude about it; select text to add a note, and
+  **Discuss with Claude** in the toolbar sends the mail to the Claude tab you are looking at (see
+  "The thread view").
+- **Mail reading layout** (0.6.0): the subject, then each message with its sender, recipients and
+  time in one header, the text in a 760 px reading column, the sender's footer folded away, and remote
+  pictures only when you ask (see "Remote images").
+- **Original view** (0.6.0): a mail opens as its sender designed it (its layout tables, colours and
+  struck-out values), in a sealed frame that runs no script and loads nothing from the web; the
+  switch is remembered per sender.
 - **Mark read / Mark unread** (0.3.0): a button on each row; opening a thread leaves it unread
   unless you turn on `markReadOnOpen` (then it is marked read, as Gmail does). In the thread's
   overlay toolbar, Mark read closes the overlay unless you turned off Inbox's "Close the item after
   Mark read or Done" and opened the thread from Inbox; Mark unread keeps it open.
 - **Jira mail** (0.2.0, with the [Jira plugin](https://github.com/BronOS/cc-cockpit-jira) enabled in
-  the project): a mail from Jira gets triage hints from the issue's real status, and opening it shows
-  the issue beside the mail (see "Jira mail").
+  the project): a mail from Jira gets triage hints from the issue's real status, and its window names
+  the issue so the Jira plugin can show it beside the mail (see "Jira mail").
 - `ccc gmail ...` from any tab of the project.
 
 Each project signs in on its own: a work project and a personal project can use different Google
@@ -41,11 +42,11 @@ accounts.
   bar and `ctx.openExternal`). On an older app the panel says so and the plugin does nothing.
   **0.9.2 or later is recommended**: from 0.9.2 the links inside a mail (Open in Gmail among them)
   open in your browser, and Start over cancels a stuck sign-in.
-- **cc-cockpit 0.13.0 or later for the mail layout** (0.6.0): its reviewer has the `mail`, `actions`
-  and `update` features (the reading layout, the Show images buttons, pictures added to an open
-  mail). On an older app the thread opens as cards, as before, with a muted "[image: …]" label for
-  each remote picture (never a link) and no buttons; a sender on the always-show list, or Remote
-  images "Always", still gets its pictures there. The always-show list's page needs 0.10.1.
+- **The mail window** (0.8.0) is a perView overlay: cc-cockpit 0.27.0 or later gives each view its own
+  copy; notes, Ask and the Jira plugin's part beside the mail need 0.28.0. On 0.27.0 the window opens
+  without notes and Ask (Discuss works); on an app before overlays in every view it opens as one page
+  that may only read (no Show images, no linked-issue action, never marked read on open). The
+  always-show list's page needs 0.10.1.
 - **Your own Google Cloud OAuth client** (free; the steps are below and in the panel). There is no
   shared client: Gmail's scopes are "restricted", so a client shared by every user would need
   Google's verification and a paid yearly security assessment, and it would tie your mail to
@@ -54,13 +55,6 @@ accounts.
   (`bronos.jev`). Without it the lanes work unsorted and the panel says triage is off.
 - **Optional: the Jira plugin (`bronos.jira` 0.5.0 or later)** for the Jira mail features. Without it
   (or with it off or not configured in the project) everything works as before.
-- What opening a thread shows, by reviewer:
-  - the bundled reviewer of 0.9.1: the clean page with its pictures, a details column, notes,
-    Discuss and New session;
-  - a reviewer whose `annotate` takes text only: the thread as plain text, with notes (the plugin
-    notices the refusal once and uses text for the rest of the run);
-  - no reviewer with `annotate` (or none enabled): the plugin's own read-only page with the same
-    clean thread and pictures, and Discuss, New session and ↗ buttons (no notes).
 
 ## Set up Google Cloud
 
@@ -160,7 +154,7 @@ ccc plugin config bronos.gmail 'lanes={"unread":true,"alerts":true,"read":false}
 | Setting | Default | |
 |---|---|---|
 | Remote images (`remoteImages`) | Ask | Ask: remote pictures are placeholders and a bar offers **Show images** and **Always show from &lt;sender&gt;**. Always: every mail's pictures load when it opens |
-| Mail opens in (`defaultView`) | Original | the view a mail opens in when you have not picked one for its sender yet: Original (as the sender designed it) or Reader (the clean reading layout). Needs cc-cockpit 0.13.0 or later |
+| Mail opens in (`defaultView`) | Original | the view a mail opens in when you have not picked one for its sender yet: Original (as the sender designed it) or Reader (the clean reading layout) |
 | Image proxy URL template (`imageProxy`) | empty | fetch remote pictures through your own image proxy: a URL with `{url}` where the picture's address goes, URL-encoded, e.g. `https://img.example.com/?url={url}`. Empty: fetched directly. No public proxy is built in |
 
 Under the form, **Always show remote pictures from** lists the senders whose mail opens with its
@@ -224,36 +218,38 @@ prompt shows when Google refuses the first change for the scope (the Gmail box w
 
 ## The thread view
 
-Opening a thread reads it fresh from Gmail (`format=full`) and shows every message oldest first.
+Opening a thread opens its window at once (titled with the row's subject), then reads the thread fresh
+from Gmail (`format=full`) and shows every message oldest first. A second click on the same row brings
+its window to the front. The window has **Open in Gmail ↗** in its toolbar and **Discuss with Claude**
+(core's: the mail as text goes to the Claude tab you are looking at). The side column has **Details**
+(from, to, cc, the dates, the labels, the message count, the Gmail link) and **Ask** (core's chat about
+the mail; the owner and write guests). Notes (select text, then **Note**) and the note for Claude are
+core's too, kept under the key `gmail:<thread id>`, and shown in every view.
 
-When that read fails (no network, a Gmail error), the reviewer's overlay stays open with the error
-and a **Try again** button, which reads the thread again in the same overlay (0.6.1; it needs
-cc-cockpit 0.13.2 or later; an older app closes the overlay as before and the error shows in the
-panel). A mail that was never shown is not marked read.
+When that read fails (no network, a Gmail error), the window shows the error with a **Try again**
+button (yours only; a guest sees "This mail could not be loaded."), which reads the thread again in the
+same window. A mail that was never shown to you is not marked read: with `markReadOnOpen` on, the
+thread is marked read once your own copy of the window has the mail, never because a guest looked.
 
-With cc-cockpit 0.13.0 or later (the reviewer's mail layout): the subject first, then each message
+The mail layout: the subject first, then each message
 under a header of its own: the sender's initials, the name and address, "to …" (and "cc …") on the
 next line, and the time on the right ("Today 09:09") with an Unread chip under it. The text sits in
 a column of at most 760 px; a lone "View …" or "Open …" link is drawn as a button, other links stay
-calm. There is no details column (the headers carry it) unless the Jira issue is shown beside the mail.
+calm. The details are in the side column's Details tab.
 
-**Original | Reader** (0.6.0, with cc-cockpit 0.13.0 or later). A mail with an HTML part opens in
+**Reader | Original** (0.6.0). A mail with an HTML part opens in
 the **Original** view: each message as its sender designed it, on a white page under the same
 header, with its layout tables, `<style>` blocks and inline styles. It is built by the plugin's
 original-mode sanitizer (scripts, frames, forms, meta refresh, `<link>`, `<base>`, event attributes
 and `javascript:` links go; CSS keeps no `url()` but pictures already in the mail, no `@import`, no
-`position: fixed`), and the reviewer shows it in a sandboxed frame that runs no script and may load
-only the pictures the plugin hands it. Links inside it do not open on a click: the **Links** button
-above the mail lists them, and they open in your browser from there. **Reader** is the reading layout
-described above (footer folded, quoted history folded). Notes and Discuss work on the Reader text: a
-note clicked while in Original switches to Reader. The switch is remembered for the sender's address,
-app-wide (at most 500 senders); a sender you never switched opens in the `defaultView` setting. A mail
-falls back to Reader when it has no HTML part, its CSS is over 200,000 characters, all the originals of
-a thread pass 2 MB, or the app's reviewer has no Original view.
-
-With an older app, each message is a card: sender, address, date, To and Cc, an "unread" mark, then
-the body, then its attachments, and the details column has From, To, Cc, the dates, the labels, the
-message count and the Gmail link.
+`position: fixed`), and the window shows it in the overlay kit's sandboxed frame that runs no script
+and may load only the pictures the plugin hands it. **Reader** is the reading layout described above
+(footer folded, quoted history folded); its links open in your browser (only links that are in the
+mail). Notes and Ask about a selection work on the Reader text. Your switch is remembered for the
+sender's address, app-wide (at most 500 senders); a guest's switch changes only that guest's view and
+is not kept. A sender you never switched opens in the `defaultView` setting. A mail falls back to
+Reader when it has no HTML part, its CSS is over 200,000 characters, or all the originals of a thread
+pass 2 MB.
 
 The page is built by the plugin from the mail's HTML with its own sanitizer, never shown as the
 sender wrote it: only plain formatting tags are kept (paragraphs, lists, tables of data, links,
@@ -270,17 +266,16 @@ list or a link. Anything else stays as written.
 
 **Pictures**: the page itself never loads anything from the web. A remote picture (an `<img>` with
 an http address: often a tracking pixel that tells the sender you read the mail) is loaded only as
-"Remote images" below allows; until then it is a dashed placeholder with its alt text (the mail
-layout) or a muted "[image: alt]" label (older apps), never a link. Logos, avatars and tiny pictures
+"Remote images" below allows; until then it is a dashed placeholder with its alt text, never a link. Logos, avatars and tiny pictures
 are hidden until the pictures load, and pictures of 3 pixels or less (trackers) are dropped. Pictures inside the mail (`cid:`
 parts) and attached pictures are downloaded by the plugin from Gmail, inline ones first, then the
 newest, within these limits:
 
 | Limit | Value | Why |
 |---|---|---|
-| pictures per thread | 15 | the reviewer takes at most 30 assets |
-| one picture | 700 KiB | its data URL stays under the reviewer's 1,000,000 characters |
-| all pictures | 7.5 MiB of data URLs | under the reviewer's 8 MiB |
+| pictures per thread | 15 | a window holds at most 30 pictures, remote ones included |
+| one picture | 700 KiB | its data URL stays under 1,000,000 characters (one page message each) |
+| all pictures | 7.5 MiB of data URLs | the window's budget, shared with the remote pictures: every view's copy gets them |
 | types | PNG, JPEG, GIF, WebP | checked on the bytes, not the type the mail claims; SVG is never shown |
 | waiting for downloads | 10 s an open | what is not there by then is listed by name this time |
 | cache | 300 pictures, 64 MiB | in the plugin's project data folder, least recently used go first |
@@ -296,9 +291,15 @@ A picture a mail loads from the web tells its sender that you opened the mail, w
 mail says "N remote images are not shown (senders can track when you open mail)", with **Show
 images** (this mail, for the rest of the run) and **Always show from &lt;sender&gt;** (puts the
 address on the always-show list and shows this mail's pictures now). The pictures then fill their
-placeholders in the open mail.
+placeholders in the open mail, in every view of the window.
 
-The plugin fetches the pictures itself, never the page, and hands them to the reviewer as it does
+Who may press them is decided by the plugin from the access the app gave the window's copy, never by
+the page: **Show images** for you and write guests (a write guest's press shows them in this window
+only); **Always show** for you only (it changes your app-wide list); a read guest gets neither and
+sees the pictures once someone else showed them. The same holds for the remembered Original | Reader
+switch (yours only).
+
+The plugin fetches the pictures itself, never the page, and hands them to the window as it does
 the mail's own pictures. Every request:
 
 - is a plain GET of an `http(s)` address: no user name or password in the URL, no cookie (none is
@@ -311,7 +312,7 @@ the mail's own pictures. Every request:
 - follows at most 3 redirects, each checked the same way;
 - takes PNG, JPEG, GIF and WebP only, by the Content-Type and by the bytes; SVG is refused;
 - is capped: 700 KiB a picture, 5.5 MiB and 30 pictures a mail (within what the mail's own pictures
-  and a Jira issue leave of the reviewer's budget), 10 s a picture and 15 s for all of them. The
+  leave of the window's budget), 10 s a picture and 15 s for all of them. The
   content goes first, logos and avatars last.
 
 **Image proxy**: with a template set, the pictures are requested from your proxy instead, so the
@@ -345,22 +346,12 @@ talks to Jira itself, and nothing needs setting up in the Gmail plugin.
   (at most 10 issues a poll, cached for 10 minutes, asked again when a newer mail about the issue
   arrives); a poll waits at most 4 s for those answers, and a row whose answer comes later is
   judged again then.
-- **The thread view**: with cc-cockpit 0.9.3 or later, the issue as the Jira plugin shows it
-  (description, comments, attachments and their pictures) opens **beside the mail**: two columns,
-  the mail left and the issue right, each scrolling on its own under a header row that stays put:
-  **Mail** with an **Open in Gmail ↗** button, **Jira · ABC-123** with **Open in Jira ↗**, and each
-  one's key fields (the issue's status, priority, assignee); a divider you can drag, the issue below
-  the mail when the overlay is narrow. Notes go on either, and Claude is told which one each is about. With an
-  older reviewer, the issue is a **Jira issue ABC-123** section below the mail instead, with its
-  status, priority and assignee added to the details column (at most 800 KB of the page there).
-  The pictures are one budget in the reviewer either way (the issue: 7 pictures, the mail: 8).
-  When the issue cannot be shown (Jira unreachable, slow past 15 s, busy), the mail shows alone
-  with a short note.
-- **The issue card** (0.6.0, the mail layout): under the subject, a card with a JIRA badge, the
-  issue's key and summary, and a status line: the move the newest Jira mail states ("Backlog →
-  Ready to Test", with "now …" when Jira's status has moved on since), else the status, type and
-  assignee from the Jira plugin. When the Jira plugin does not answer, the card comes from the mail
-  alone (its subject and its words). **Open in Jira** opens the issue in your browser.
+- **The mail window** (0.8.0): Gmail never draws the issue itself. The window of a Jira mail tells
+  its listeners the issue key (`announce({ kind: 'mail', refs: [KEY] })`: the key only, never the mail),
+  and the Jira plugin shows the issue as its own part beside the mail (cc-cockpit 0.28.0 or later with
+  a Jira plugin that has parts). On an app without parts the window shows a **Linked issue ABC-123**
+  chip instead: your click opens the issue in the Jira plugin's own window (Jira 0.9.0 or later), else
+  its page in your browser; a guest sees the chip but cannot click it.
 
 ## Inbox
 
@@ -389,16 +380,13 @@ older Inbox (v1) no longer gets Mail from this version. Providing needs no newer
 needs cc-cockpit 0.10.0, and the toolbar buttons below need an app with `ctx.overlay.buttons` (0.10).
 
 **Thread overlays.** A thread (and, with `alertGroupsInInbox` on, an alert group) opens with the overlay type `inbox-item { source: "bronos.gmail", id }`
-(the reviewer gets it in `prepare` and `annotate`; our own reader page starts at once with
-`ready: 'manual'`, before the thread is read, and drops its loader once the mail is drawn). On an app
-that has `ctx.overlay.buttons`, the overlay of one of this plugin's own threads gets Mark read / Mark
-unread in its toolbar (the same code as the feed's `act`; a Gmail error shows in the panel's notice),
-and the reader page's Discuss with Claude sends the subject, sender and snippet. Only a thread still in
-the feed gets the buttons: one that left it (no longer in the Unread or Read lanes, e.g. read and older than `readDays`) has none. Only an overlay this plugin or the project's `reviewer` provider opened gets them (the app's
-`opener`, not the overlay's data; the reviewer is the one `ctx.services.provider('reviewer')` names when the
-buttons are asked for, so a replacement reviewer the project picked gets them and the bundled `cockpit.reviewer`, not
-picked, does not; an older app without `ctx.services.provider` trusts `cockpit.reviewer`): another plugin opening an overlay that names one of our threads gets none. An alert row
-has no type.
+(the window starts at once, before the thread is read). On an app that has `ctx.overlay.buttons`, the window of one of
+this plugin's own threads gets Mark read / Mark unread in its toolbar (the same code as the feed's `act`; a Gmail
+error shows in the panel's notice), and Discuss with Claude sends the mail (before it is read: the subject, sender and
+snippet). Only a thread still in the feed gets the buttons: one that left it (no longer in the Unread or Read lanes,
+e.g. read and older than `readDays`) has none. Only an overlay this plugin opened gets them (the app's `opener`, not
+the overlay's data): another plugin opening an overlay that names one of our threads gets none. An alert row has no
+type when `alertGroupsInInbox` is off.
 
 ## CLI
 
@@ -428,8 +416,8 @@ ccc gmail help
   is kept in the plugin's storage for this project, a file only your user can read: Google does not
   treat a Desktop app client's secret as confidential (an installed app cannot keep one), and kept
   there it survives a reinstall. A client secret entered in the settings stays in the keychain.
-- With the Jira plugin: issue keys go to it (on this machine) for their status; the issue text it
-  sends back is shown in the thread view, and is not sent to triage.
+- With the Jira plugin: issue keys go to it (on this machine) for their status, and a mail window
+  announces the key of its issue (the key only, never the mail); the Jira plugin shows the issue itself.
 - With `triageText: full` (the default) the sender, recipients, subject and Gmail's snippets (the
   short preview Gmail shows in its list) of the newest message and up to 3 earlier ones of the
   threads in the shown lanes, never the full bodies, go to
@@ -440,8 +428,8 @@ ccc gmail help
   Anthropic like anything else you type there.
 - The plugin keeps a cache of the threads it shows (headers and snippets) and of the pictures it
   downloaded, in its project data folder, both bounded; nothing else of your mailbox is stored.
-- The pictures of an opened thread go into the reviewer overlay (or the plugin's page) on your
-  machine; Discuss and New session send the text, not the pictures.
+- The pictures of an opened thread go into its window, in every view of it (your browsers and the
+  guests you let see Gmail too); Discuss, Ask and New session send the text, not the pictures.
 - Remote pictures are fetched only as "Remote images" allows (by default: when you press Show
   images, or for a sender you put on the list); then the sender's server, or your image proxy,
   learns that the mail was opened. They are not cached: each open fetches them again. The

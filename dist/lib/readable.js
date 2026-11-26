@@ -1,7 +1,6 @@
 'use strict'
-// A thread as readable plain text: what `ccc gmail show` prints, what the reviewer shows in its
-// text mode (a reviewer before cc-cockpit 0.8.0's HTML mode), and what Discuss / New session hand
-// to Claude (design: `About the mail "<subject>" from <sender>` + the readable text). Also the
+// A thread as readable plain text: what `ccc gmail show` prints, what the mail window's Ask reads, and what
+// Discuss / New session hand to Claude (design: `About the mail "<subject>" from <sender>` + the readable text). Also the
 // Gmail links.
 
 const { cut, oneLine, stamp, emailAddress, gmailId } = require('./util')

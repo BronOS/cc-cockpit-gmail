@@ -4,7 +4,7 @@ Status: design agreed with the user on 2026-11-03 (answers: accounts per project
 start with the old connector's shape, triage by Jev triage). External plugin (own repo
 `BronOS/cc-cockpit-gmail`, for the marketplace). The second source plugin for jev-triage, after
 Jira; built the same way (`~/Projects/cc-cockpit-jira` is the model: its docs/design.md, its
-panel, its reviewer use, its tests and fakes).
+panel, its tests and fakes, and until 0.8.0 its reviewer use).
 0.2.0 (2026-11-03, designed with the user together with bronos.jira 0.5.0): Jira mail through the
 Jira plugin's `jira` service (section "Jira mail"), and a pasted client that survives a reinstall
 (section "Auth"); no app change needed (cc-cockpit 0.9.2).
@@ -13,18 +13,23 @@ Mark unread and markReadOnOpen (section "Read state"), with the scope gmail.modi
 needed (cc-cockpit 0.9.3).
 0.6.0 (2026-11-06, the mail overlay redesign the user approved from a mock-up): the reviewer's mail
 layout (annotate `kind: 'mail'`), remote pictures on request through the host with an SSRF guard and
-an optional proxy, the sender's footer folded, the Jira issue as a card (sections "The thread view"
-and "Remote images"). Needs the reviewer of cc-cockpit 0.13.0 (features `mail`, `actions`, `update`)
-for the layout and the buttons; an older app gets the cards as before.
+an optional proxy, the sender's footer folded, the Jira issue as a card (sections "The mail document"
+and "Remote images"). It needed the reviewer of cc-cockpit 0.13.0 (features `mail`, `actions`, `update`)
+for the layout and the buttons; 0.8.0 replaces the reviewer and the Jira card.
+0.8.0 (2026-11-26): the mail window moves off the cc-cockpit Reviewer onto Gmail's own perView overlay
+(`panels/thread.html`) on the vendored overlay kit: Reader | Original, Details · Ask, core's notes,
+Discuss and Ask, every click decided by the copy's access, and Jira mail announced by its issue key for
+the Jira plugin's own part (section "The mail window"). Notes, Ask and parts need cc-cockpit 0.28.0.
 
 Prior art (port its decisions, not its user-specific text): the old cockpit's mail connector
 `~/Projects/claude-config/cockpit/connectors/mail.py` and `lib/convs.py` (queries, alert
 grouping, triage text, hints). It read Gmail through the `gws` CLI; this plugin talks to the
 Gmail REST API itself.
 
-Manifest: `services: { uses: { triage: 1, reviewer: 1, jira: 1 } }` (all optional at run time, as in
-Jira; `jira` since 0.2.0); a panel (default zone right) with lanes; CLI `ccc gmail`. Needs cc-cockpit 0.9.1+
-(`ctx.oauth`, `ctx.secrets`, `ctx.panels.header`, `ctx.openExternal`, reviewer `aside`); on an older
+Manifest: `services: { uses: { triage: 1, jira: 1 } }` (all optional at run time, as in
+Jira; `jira` since 0.2.0; `reviewer` until 0.6.x), `overlays: { perView: true }` and `guests: { aware:
+true }` (0.8.0); a panel (default zone right) with lanes; CLI `ccc gmail`. Needs cc-cockpit 0.9.1+
+(`ctx.oauth`, `ctx.secrets`, `ctx.panels.header`, `ctx.openExternal`); on an older
 app it says so in the panel instead of half working.
 
 ## Auth (per project: a personal project and a work project use different accounts)
@@ -141,21 +146,81 @@ via `ctx.openExternal`), Mark read / Mark unread (0.3.0, section "Read state"), 
 Header: title bar meta (last poll · address) and ↻. Not signed in: the panel shows what is missing
 (client id / secret) or the Sign in button, with a link to the README section.
 
-## The thread view (reviewer annotate, as Jira)
+## The mail window (0.8.0: Gmail's own overlay on the overlay kit)
 
-- `threads.get format=full` fresh on open. Each message as a card: sender, to/cc, date, then the
-  body: `text/html` part sanitized by our own builder into the reviewer's allow-list (as Jira's
+Until 0.6.x a thread went to the cc-cockpit Reviewer (`annotate`, its `features()`, its service events).
+0.8.0 drops it (no `reviewer` in `services.uses`): a thread opens in Gmail's own html overlay,
+`panels/thread.html`, built on the vendored overlay kit (`vendor/cc-kit`, 0.1.2, pinned by
+`test/kit-pin.test.js` and `SHA256SUMS`). Code: the host's mail window section (`showWindow`,
+`startWindow`, `loadWindow`, `projectFor`, `onWindowMessage`), `panels/thread.js`, the kit's
+`host/shared-page.js` (`makePage`) and `dist/cc-kit.js` (the page side). Manifest:
+`overlays: { perView: true }`, `guests: { aware: true }`. Needs cc-cockpit 0.27.0 for a copy per view
+and 0.28.0 for notes, Ask and parts (an older app ignores what it lacks, below).
+
+- **One window per thread, one copy per view.** `ctx.overlay.start({ kind: 'html', file:
+  'panels/thread.html', title, size: 'large', type, notes: { key }, buttons: [Open in Gmail ↗] })`: the
+  app loads one copy of the page in every view of the project (the owner's desktop and browsers, the
+  guests Gmail is shown to). Its key is `gmail:<thread>` (`gmail:alert:<hash>` for an alert group);
+  a second open of the same row focuses the open window. It opens before the thread is read (titled
+  with the row's subject, an overlay cannot be retitled) and shows Loading…; main's refusal (3 open,
+  10 a minute) is a panel notice. `type` is `inbox-item` (Inbox's and the overlay buttons' key).
+- **`makePage`** (the kit's host side) greets each copy with the access main gave it (`from.access`:
+  `owner`, `write`, `read`; never the page's word) and its first side tab (Ask for a write guest,
+  the owner's last used tab, kept by the kit in `ctx.appStorage`, else Ask; Details for a read guest),
+  then sends the mail as `projectFor(state, from)` makes it for that copy (in chunks when it is over
+  the page message cap), replays it to a copy that connects later, opens a link click only when it is
+  an http(s) URL of the mail or its details column (in the clicking view's browser), and runs Try
+  again for the owner only.
+- **Holder mode**: an app before overlays in every view (no `onConnect` on the handle) names no copy
+  and no access, so the kit's holder mode is one page with read access (fail closed): no Show images,
+  no chip action, no Try again, never marked read on open; the mail, its links and Discuss with
+  Claude still work.
+- **The page** (`thread.js`, never `innerHTML`): Reader is the host's clean document through the
+  kit's renderer (`renderDocument`: an inert parse, its allow-list walk, fresh elements); Original is
+  each message in the kit's sandboxed frame (`mountOriginal`), made on first show (section "Original
+  view"). The toolbar: Reader | Original (a mail with an original), the linked-issue chip (section
+  "Jira mail") and Discuss with Claude. Under the mail: the note for Claude and the notes. The side
+  column: Details (the details column, every copy) and Ask (owner and write guests). Selecting text
+  offers Note and Ask about this (owner and write guests).
+- **Notes**: core's, kept under the overlay's `notes: { key }` (the window key), shown in every view,
+  written by the owner and write guests (cc-cockpit 0.28.0; an older app ignores the key and the page
+  goes without them).
+- **Discuss with Claude**: core's toolbar; `handle.onDiscuss` answers `discussPrompt` (subject,
+  sender, the readable text) once the thread is read, before that the feed's subject, sender and
+  snippet.
+- **Ask**: core's chat (cc-cockpit 0.28.0); `handle.onAsk(from)` answers the mail's readable text for
+  the owner and write guests only (core already refuses a read guest; so does the host). Continuing a
+  chat in a Claude tab is the owner's (`canContinue`).
+- **Who may do what** (S10), decided on the host by the copy's `from.access`, never by what the page
+  drew: Show images (this mail) for the owner and write guests; Always show from the sender and the
+  remembered Original | Reader switch for the owner only; the linked-issue chip's click for the owner
+  only. A missing or malformed `from` refuses (`makePage` drops a message without one; the host
+  checks again). `projectFor` leaves out of a copy's state what it may not use (`images.show`,
+  `images.always`, `chip.canOpen`, `keepView`), which only keeps a guest's page from drawing it.
+- **A failed read**: the window shows the error with **Try again** (the owner's; a guest sees "This
+  mail could not be loaded."), which reads the thread again in the same window; the panel's notice
+  says why.
+- **markReadOnOpen** applies once an owner's copy has the mail (`seenOnOpen`, once a window), never
+  because a guest looked.
+- **Toolbar buttons**: Open in Gmail ↗ (the thread, or an alert group's search, in the clicking view's
+  browser); on an app with `ctx.overlay.buttons`, Mark read / Mark unread for the window of one of our
+  own threads still in the feed (the app's `opener` must be this plugin, never the overlay's data).
+
+### The mail document
+
+- `threads.get format=full` fresh on open. Each message: sender, to/cc, date, then the
+  body: `text/html` part sanitized by our own builder into the kit renderer's allow-list (as Jira's
   `adfhtml`: parse, keep only allowed tags, escape every text, links http(s)/mailto only, no style
-  attributes, no remote images: an `<img>` with an http(s) src becomes a muted "[image: alt]"
-  label, since remote images are tracking pixels; a link until 0.6.0, which let one click load it
-  outside the rules below), else `text/plain` as paragraphs. Quoted history
-  (`gmail_quote`, `blockquote type=cite`) folded into `<details>`.
-- The mail layout (0.6.0): when the reviewer's `features()` has `mail`, annotate gets `kind: 'mail'`
-  and the document uses the reviewer's `mail-*` classes (`document.js` `messageCard`): `<h1>`
-  subject, the Jira card, the images bar, then per message a `mail-head` (initials avatar, name and
-  address, "to … · cc …", "Today HH:MM" and an Unread chip) and the `mail-body`. No aside unless the
-  issue is a companion. A lone call-to-action link ("View …", "Open …") gets `mail-cta`. An older
-  reviewer gets the 0.5 cards (asked once per open, never assumed).
+  attributes, no remote images: an `<img>` with an http(s) src becomes a placeholder, since remote
+  images are tracking pixels; a link until 0.6.0, which let one click load it outside the rules
+  below), else `text/plain` as paragraphs. Quoted history (`gmail_quote`, `blockquote type=cite`)
+  folded into `<details>`. The kit's renderer sanitizes again (a second wall).
+- The mail layout (0.6.0, `document.js` `messageCard` with `o.mail`; the window always uses it): `<h1>`
+  subject, the images bar, then per message a `mail-head` (initials avatar, name and address, "to … ·
+  cc …", "Today HH:MM" and an Unread chip) and the `mail-body`, with the `mail-*` classes the kit's
+  renderer keeps. A lone call-to-action link ("View …", "Open …") gets `mail-cta`. A thread of
+  several mails opens at its newest one, a single mail at its top. Gmail draws no Jira issue (0.8.0:
+  section "Jira mail").
 - The sender's footer (`sanitize.js` `foldFooter`, every view): folded into `<details
   class="mail-footer">` "Sender's footer" only at the end of a body, from the first short block
   with a footer signal (unsubscribe, privacy policy, "this email was sent to", manage preferences,
@@ -167,22 +232,32 @@ Header: title bar meta (last poll · address) and ↻. Not signed in: the panel 
   sends `alt="&amp;#x2192;"` for its status arrow, shown as the literal `&#x2192;` before 0.6.0).
 - Inline images (`cid:` parts) and image attachments: downloaded through
   `users.messages.attachments.get` (raster types only, checked by magic number, the same budgets
-  as Jira's images.js: at most 15, 700 KiB each, 7.5 MiB in all) as reviewer assets.
+  as Jira's images.js: at most 15, 700 KiB each, 7.5 MiB in all) as the window's assets (data: URLs in
+  its state, drawn by the kit's renderer and Original frame). The window holds at most 30 pictures
+  and 7.5 MiB of data URLs in all, the mail's own and its remote ones together (the host's
+  `MAX_ASSETS`, `images.js` `MAX_TOTAL_CHARS`): the kit has no cap of its own, and the state goes to
+  every copy.
+- Size: at most 2,000,000 bytes of html (the oldest messages give way, with a line saying how many)
+  and 90,000 characters of details column, the 0.6.0 caps kept for the same reason.
 - Other attachments listed (name, size) with no download in v1.
-- `aside`: from, to, cc, date, labels, the thread's message count, the Gmail link.
-- Discuss / New session send a prompt `About the mail "<subject>" from <sender>` + readable text.
+- The details column (the Details tab): from, to, cc, date, labels, the thread's message count, the
+  Gmail link.
+- Discuss / New session (the panel's row buttons) send a prompt `About the mail "<subject>" from
+  <sender>` + readable text; so does the window's Discuss with Claude.
 
-## Original view (0.6.0)
+## Original view (0.6.0; since 0.8.0 in the mail window)
 
-The mail as its sender designed it, beside the Reader layout above (the reviewer's feature
-`original`, cc-cockpit 0.13.0). Code: `sanitize.js` `sanitizeOriginal`, `css.js`, `views.js`,
-`document.js` (`messageCard`'s `original`, `threadDocument`'s markers), the host's `originalsOf`,
-`onReviewerView`. Decisions:
+The mail as its sender designed it, beside the Reader layout above, in the overlay kit's frame
+(`mountOriginal`). Code: `sanitize.js` `sanitizeOriginal`, `css.js`, `views.js`, `document.js`
+(`messageCard`'s `original`, `threadDocument`'s markers), the host's `keepView` and `loadViews`,
+`thread.js` `showView`. Decisions:
 
-- **Two walls**: our original-mode sanitizer, then the reviewer's frame (`sandbox=""`: no script,
-  no same-origin, no forms, popups or top navigation; its own CSP `default-src 'none'; style-src
-  'unsafe-inline'; img-src data:; font-src data:; form-action 'none'; base-uri 'none'`). Either
-  alone holds; the sanitizer exists so a hole in one is not a hole.
+- **Walls**: our original-mode sanitizer; then the kit's own rewrite (`originalDocument`: its allow-list
+  of tags and attributes, `<` in style text escaped, at most 512 KiB of CSS and a 16 MiB document, else
+  no frame); then the kit's frame (`sandbox="allow-popups"`: no script, no same-origin, no forms, no
+  top navigation; links get `target=_blank` and `rel="noopener noreferrer"`; no referrer; its own CSP
+  `default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; form-action 'none';
+  base-uri 'none'`). The frame alone holds; the sanitizers exist so a hole in one is not a hole.
 - **Sanitizer, original mode**: drops script, iframe, object, embed, form controls, meta, link,
   base, every `on*` attribute, `javascript:`/`data:` URLs (but data images); keeps layout tables,
   presentational attributes, `style` attributes and `<style>` blocks (collected by `parse(html,
@@ -191,38 +266,46 @@ The mail as its sender designed it, beside the Reader layout above (the reviewer
   `position: fixed|sticky`, no backslash or `<` anywhere; checked again on the text written out.
   Past 200,000 characters of `<style>` text, `sanitizeOriginal` returns null and the mail is Reader
   only. No footer, quote or hidden-text folding: the original is the original.
-- **Pictures**: the same 0.6.0 loader; `cid:` and remote pictures become reviewer assets (the frame
-  gets them as data: URLs), a remote one still only as "Remote images" allows.
-- **Transport**: annotate `originals: [{id: 'm1'…, html}]` and `view`. A card carries
-  `data-reader`/`data-original` only when its original fits (at most 50, 2,000,000 bytes in all,
-  oldest first to go), so a message over the budget stays Reader with no switch.
-- **Memory**: the reviewer's service event `view {key, view, caller}` (ours only) stores the choice
-  for the thread's latest sender in appStorage `viewBySender`, `[[address, view]]` pairs, the newest
-  last, at most 500. The app setting `defaultView` (Original) covers a sender with no choice.
+- **Pictures**: the same 0.6.0 loader; `cid:` and remote pictures become the window's assets (the
+  frame gets them as data: URLs and is rebuilt when one arrives), a remote one still only as "Remote
+  images" allows.
+- **Transport**: the window's state carries `originals: [{id: 'm1'…, html}]` and `view`. A card
+  carries `data-reader`/`data-original` only when its original fits (at most 50, 2,000,000 bytes in
+  all, oldest first to go), so a message over the budget stays Reader with no switch.
+- **Memory**: the owner's switch is the page's message `{ type: 'view', view }` (sent only when its
+  state has `keepView`, and kept by the host only for an owner's `from`); it stores the choice for
+  the thread's latest sender in appStorage `viewBySender`, `[[address, view]]` pairs, the newest
+  last, at most 500. A guest's switch stays in its own copy. The app setting `defaultView`
+  (Original) covers a sender with no choice.
 - **Fallback**: Reader when the mail has no HTML part, its CSS is over the cap, the budget is spent,
-  or the reviewer has no `original` feature (asked once per open, as `mail`).
+  or the kit refuses to build the frame (its own caps above).
 
 ## Remote images (0.6.0)
 
 Code: `lib/remote.js` (fetch, address rules, loader, policy), `sanitize.js` (placeholders), the
-host's `startRemote` / `onReviewerAction`. Decisions:
+host's `startRemote`, `showImages` and `showPictures`, `thread.js` (the buttons). Decisions:
 
-- **Who fetches**: the host (Node), never the page: the reviewer's CSP allows no remote image, and
-  a page fetch would carry the app's cookies and headers. The bytes go to the reviewer as assets
-  (`r` + 20 hex of the URL's sha256, so one URL is one asset).
+- **Who fetches**: the host (Node), never the page: the window's page draws only the pictures it is
+  handed (the kit's renderer takes `data-asset` images from data: URLs; the Original frame's CSP has
+  `img-src data:`), and a page fetch would carry the app's cookies and headers. The bytes go to the
+  window as assets (`r` + 20 hex of the URL's sha256, so one URL is one asset).
 - **When**: `showRemote`: Remote images "Always", the message's sender on the always-show list
   (`ctx.appStorage` `imageSenders`, read again on each open since another window may change it), or
-  Show images pressed on that reviewer key this run. Else placeholders: `<img data-asset class=
-  "mail-remote">` whose asset the reviewer was not given draws as a dashed chip with the alt; the
+  Show images pressed by the owner on that window key this run (`S.shownKeys`; a write guest's press
+  shows them in that window only). Else placeholders: `<img data-asset class="mail-remote">` whose
+  asset the window was not given, drawn by the kit's renderer as a placeholder box until it comes; the
   minor ones (logos, avatars, both sides at most 48 px or one at most 24, by name, alt or title)
-  carry `mail-minor` and are hidden until loaded. The bar counts the others.
-- **Buttons**: the bar's `<span data-action="show-images">` and `"always-sender"` are buttons in
-  the reviewer (feature `actions`); a click is the reviewer service event `action { key, id,
-  caller }`, acted on only for `caller === ctx.pluginId` and a key in `S.views` (the newest 10
-  opened, holding the URLs not loaded and the budget left). The pictures go in with `update({ key,
-  assets, hide: ['images-bar'], status? })` (feature `update`): in place, the notes' anchors kept.
-  The bar stays, with the reason as the status, when none could be loaded. A key not remembered (a
-  restart) gets a status asking to open the mail again. Without both features the bar has no buttons.
+  carry `mail-minor` (hidden until loaded in the kit's mail styles). The bar counts the others.
+- **Buttons**: the document's bar is text only (`images: { actions: false }`); the page hides it
+  (never removes it, so the notes' anchors are the same in every copy) and draws its text with the
+  buttons its copy may use, outside the document: Show images (`images.show`) and Always show from
+  <address> (`images.always`, the newest sender whose pictures wait). A click posts `showImages` or
+  `alwaysShow`; the host acts only for a writer's or the owner's `from` (section "The mail window")
+  on an open window, which holds the URLs not loaded and the room left (`win.remote`). Always show
+  puts the sender on the list first. The pictures go to every copy, one `{ type: 'asset', id, dataUrl
+  }` message each (each under the page message cap), then `{ type: 'images', hideBar, status }`; the
+  window's state keeps them, so a copy that connects later has them. A second press while the first
+  loads joins it. The bar stays, with the reason as the status, when none could be loaded.
 - **SSRF**: `dns.lookup({ all: true })`, every address checked (`blockedAddress`: loopback,
   private, link-local, CGNAT, this-network, multicast, reserved and documentation ranges, IPv6
   unique-local, link-local, site-local, multicast, Teredo; IPv4-mapped, IPv4-compatible, NAT64 and
@@ -231,29 +314,27 @@ host's `startRemote` / `onReviewerAction`. Decisions:
   http(s) only, no credentials, at most 3 redirects each checked again.
 - **Type and size**: Content-Type png/jpeg/gif/webp and the magic bytes (`images.sniff`); SVG never.
   700 KiB a picture (Content-Length and while streaming), 5.5 MiB, 30 pictures and the room the
-  mail's `cid:` pictures and a Jira issue (its JIRA_DOC share, reserved before it answers) leave of
-  30 assets / 7.5 MiB; 10 s a picture, 15 s all; 4 at a time; content before minor ones.
+  mail's `cid:` pictures leave of the window's 30 pictures / 7.5 MiB; 10 s a picture, 15 s all; 4 at
+  a time; content before minor ones.
 - **Proxy** (`imageProxy`, `{url}` URL-encoded; none built in): the template's scheme+host+port is
   exempt from the address check (the person chose it; a proxy on the LAN is common). The target URL
   is checked statically, never resolved (resolving it would tell the sender's DNS of the open):
   scheme, credentials, an IP literal by the table, `localhost`/`.local`/`.internal`/single-label
   names refused. Redirects from the proxy are checked normally (exempt only back on its host). A bad
   template is a panel problem and loads nothing, rather than fetching directly behind the person's back.
-- **Older reviewer** (no `mail`): label mode: loaded pictures as images, the rest as a muted
-  "[image: alt]", minor ones dropped; no buttons. The own reader page gets the same.
 
 ## Jira mail (0.2.0, the bronos.jira `jira` service v1)
 
 `uses: { jira: 1 }`, optional: with `ctx.services.available('jira')` false (no Jira plugin, off,
 or another major) nothing below runs and the items are exactly 0.1.0's. Code: `lib/jira.js` (pure),
-the host's `jiraHints` / `jiraThread`. Prior art: the old connector's `Hints` and `show` (decisions
+the host's `jiraHints` / `jiraIssueOf`. Prior art: the old connector's `Hints` and `show` (decisions
 ported, its text and the user's site and name not).
 
 - `site()` (asked at most every 5 min, raced against 2 s) gives `{ ready, site, senders }`; not
   ready, not https or no senders = no Jira. A message is from Jira when its sender address is one of
   `senders` (exact, lower case). Its key: the first issue key in the subject (`[A-Z][A-Z0-9_]*-N`,
   not inside a word), else the first `<site>/browse/KEY` in the snippet (polling) or in the Jira
-  messages' bodies (thread view).
+  messages' bodies (the mail window).
 - Hints, only for an unread thread, on its new messages (the unread ones not from the person; the
   lead message when none): (1) every new message is Jira's and its snippet says it "moved a work
   item" (or "issue") -> hint noise, no lookup; (2) a new Jira message's issue is Done now -> hint fyi;
@@ -266,37 +347,18 @@ ported, its text and the user's site and name not).
   one older than the newest mail. At most 10 started a round (Jira allows 30 a minute), at most 300
   kept. A round waits at most 4 s; a lookup that lands later triggers one more classify, where only
   the changed items go to triage.
-- Thread view, beside the mail (cc-cockpit 0.9.3+): when the reviewer's `features()` lists
-  `companion` (asked at each open, raced against 2 s; an older reviewer has no `features` and the
-  call rejects, read as no), the issue goes to annotate as `companion: { title, html, facts, url,
-  assets, label: 'Jira · KEY', urlLabel: 'Jira' }` and the mail with `label: 'Mail', urlLabel:
-  'Gmail'` (the reviewer's column header bars: the label and an "Open in <urlLabel> ↗" button): the
-  document as the Jira plugin sent it, `document()` asked with `maxHtmlBytes: 2000000` (a document of its own, not a
-  share of the mail's 2 MB), its own `aside` as `facts` (else the facts `jiraSection` makes from
-  `issue()`), and its pictures through `fitAssets` (the reviewer has one budget for both
-  documents). The mail's html and details column are then the mail's alone. A refused companion
-  call is tried once more as below (a document over 800 KB is then too long there, said in the
-  note), before text. A failed document: no companion, the section below with its note.
-- Thread view, below the mail (an older reviewer, or the fallback above): a thread (not an alert group) with a Jira message and a key starts `issue(key)` and
-  `document(key, { maxHtmlBytes: 800000, maxImages: 7, maxImageChars: 3.5 MiB, waitMs: 8000 })`
-  at once, raced against 15 s, while the mail's pictures download with a smaller share (8, 4 MiB):
-  together under the reviewer's 30 assets / 8 MiB (`fitAssets` drops Jira pictures that would not
-  fit, which then show their alt text). The document is checked (`checkDocument`: html a string
-  within the budget, assets with plain ids not used by the mail and `data:image/(png|jpeg|gif|webp)`
-  URLs); its headings go two levels down under `<h2>Jira issue KEY</h2>` (linked) after the
-  messages, its bytes counted first in the 2 MB page so the oldest messages give way. The details
-  column gets Jira issue / Status / Priority / Assignee (`(you)` when mine) from `issue()`. Any
-  failure: the mail alone plus `The issue is not shown here: <why>`, logged. The reviewer's text
-  fallback gets one `Jira issue KEY: summary (status, priority, assignee) url` line first.
-- The card (0.6.0, mail layout; `jira.js` `relatedCard`): under the subject, `mail-related` with a
-  JIRA badge, `KEY · summary` (from `issue()`, else the subject without `Re:` and the `[JIRA]` /
-  `[Site]` / `(KEY)` prefixes) and a status line: the move the newest Jira message states
-  (`statusChange` on its plain part, else its html as text with picture alts: Jira's arrow is a
-  16 px picture), plus `now <status>` when `issue()` has moved on; without a move, `issue()`'s
-  status, type and assignee. Open is the existing https browse link (`<a class="mail-related-open">`,
-  opened by the reviewer's link handling): Jira's inbox-feed `act` knows only the issues of its own
-  panel, so it is no general "open this issue", and no new service method was worth adding for it.
-  The issue document stays below the mail (or beside it) as before.
+- The mail window (0.8.0, D13): Gmail never draws the issue (no `document()`, no card, no details
+  rows, no `addSources`). `jiraIssueOf` finds the thread's key as above (not for an alert group) and
+  its page `<site>/browse/KEY`; only the key leaves the plugin. On an app with parts
+  (`handle.announce` and `ctx.overlay.part`, cc-cockpit 0.28.0) the window announces `{ kind: 'mail',
+  refs: [KEY] }` (issue keys only, never the mail's text, since every listener of the window hears it;
+  at most 20 refs of at most 200 characters), and the Jira plugin may draw its own part beside the
+  mail. On an app without parts the toolbar has a "Linked issue KEY" chip: a button in the owner's
+  copy (`chip.canOpen`), plain text in a guest's. A click posts `openIssue`; the host acts only for
+  the owner's `from` and the key this window found, never one the page names: the `jira` service's
+  `openIssue(key)` (its own window; raced against 5 s; an optional method, the service stays major 1),
+  else, for a Jira plugin before 0.9.0 (no `openIssue`), the issue's page in the browser of the clicking view (`ctx.openExternal(url, {
+  view })`). Any other failure of `openIssue` is a panel notice.
 - `ccc gmail status` has a `jira` line (on / off).
 
 ## Read state (0.3.0: mark read / mark unread)
@@ -320,7 +382,8 @@ host's `writeReadState` / `markRow`.
   (`alert:<name>` too) and `ccc gmail unread <threadId>`. Opening a thread from the panel marks it
   read when the project setting `markReadOnOpen` (boolean, default false since 0.4.0; it was true) is on: the threads the open
   read fresh that have an UNREAD message (an alert row: the up to 10 it shows); in the background,
-  after the read, never for Discuss, New session or `ccc gmail show`.
+  after the read and once an owner's copy of the window has the mail (0.8.0; never because a guest
+  looked), never for Discuss, New session or `ccc gmail show`.
 - **Optimistic**: the host keeps an override per thread (`S.marks`: unread or not) over the cached
   lists (`readstate.overlayCache`): read leaves Unread and Alerts for Read (an alert sender's thread
   does not show in Read, as in the poll), unread leaves Read for Unread, the messages take the new

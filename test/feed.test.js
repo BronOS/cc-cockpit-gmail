@@ -7,7 +7,7 @@ const test = require('node:test')
 const assert = require('node:assert/strict')
 const host = require('../dist/host')
 const F = require('../dist/lib/feed')
-const { fakeGmail, fakeOAuth, fakeCtx, fakeTriage, fakeJiraService, tokens, fixture, NOW, T, ME } = require('./fakes')
+const { fakeGmail, fakeOAuth, fakeCtx, fakeTriage, fakeJiraService, kitView, tokens, fixture, NOW, T, ME, OWNER, READER } = require('./fakes')
 
 const CLIENT_FILE = JSON.stringify(fixture('client_secret.json'))
 
@@ -206,9 +206,9 @@ function boot(opts = {}) {
   const threads = opts.jira ? { ...base, [ID.jira]: jiraThread() } : base
   const lists = { unread: [T.t1, T.t2, ...(opts.jira ? [ID.jira] : [])], alerts: [T.a1, T.a2, T.a3], read: [T.t3] }
   const gmail = fakeGmail({ tokens: reg, threads, lists, ...(opts.gmail || {}) })
-  const ctx = fakeCtx({ project: { alertSenders: ['alerts@example.com'], ...(opts.project || {}) }, oauth: fakeOAuth(reg), triage: opts.triage === undefined ? fakeTriage() : opts.triage, jira: opts.jira ? fakeJiraService({ issues: { 'ABC-2': { mine: true, done: false } } }) : null, reviewer: opts.reviewer })
+  const ctx = fakeCtx({ project: { alertSenders: ['alerts@example.com'], ...(opts.project || {}) }, oauth: fakeOAuth(reg), triage: opts.triage === undefined ? fakeTriage() : opts.triage, jira: opts.jira ? fakeJiraService({ issues: { 'ABC-2': { mine: true, done: false } } }) : null, overlayRefuse: opts.overlayRefuse })
   let clock = NOW
-  const h = host._start(ctx, { setInterval: () => 0, clearInterval: () => {}, fetch: gmail.fetch, now: () => clock, setTimeout: () => 0, clearTimeout: () => {}, cliWaitMs: 3000, imageWaitMs: 50 })
+  const h = host._start(ctx, { setInterval: () => 0, clearInterval: () => {}, fetch: gmail.fetch, now: () => clock, setTimeout: () => 0, clearTimeout: () => {}, cliWaitMs: 3000, imageWaitMs: 50, overlaySettleMs: 10 })
   return { gmail, ctx, h, feed: ctx.provided['inbox-feed'], tick: (ms) => (clock += ms) }
 }
 
@@ -366,12 +366,16 @@ test('act: a Gmail refusal comes back as { ok: false, message } and the item sta
   await b.h.stop()
 })
 
-test('act open: the thread opens the way a row click does (the plugin\'s reader page with no reviewer)', async () => {
+test('act open: the mail window opens the way a row click does', async () => {
   const b = await signedIn()
   assert.deepEqual(await b.feed.act(T.t2, 'open'), { ok: true })
-  // act answers once the open has started: the read goes on after it.
-  await until(() => b.gmail.calls.some((c) => c.path.endsWith(`/threads/${T.t2}`) && /format=full/.test(c.url)))
-  await until(() => b.ctx.overlays.some((o) => o.posts.some((m) => m.type === 'doc')))
+  // act answers once the window is up: the read goes on after it.
+  await until(() => b.ctx.overlays.length === 1)
+  const o = b.ctx.overlays[0]
+  assert.equal(o.spec.file, 'panels/thread.html')
+  o.connect(OWNER)
+  await until(() => kitView(o, 'c-owner').phase === 'ready')
+  assert.ok(b.gmail.calls.some((c) => c.path.endsWith(`/threads/${T.t2}`) && /format=full/.test(c.url)))
   await b.h.writesIdle()
   assert.deepEqual(b.gmail.state.modifies, [], 'opening marks nothing read')
   await b.h.stop()
@@ -383,7 +387,11 @@ test('act open with Inbox\'s closeOnAction: false marks the overlay\'s data; tru
     const n = b.ctx.overlays.length
     assert.deepEqual(await b.feed.act(T.t2, 'open', ...opts), { ok: true })
     await until(() => b.ctx.overlays.length > n)
-    return b.ctx.overlays[n].spec.type
+    const type = b.ctx.overlays[n].spec.type
+    // The window is reused while open (focused, its type kept): closed, so the next act opens a new one.
+    b.ctx.overlays[n].close()
+    await new Promise((r) => setImmediate(r))
+    return type
   }
   assert.deepEqual(await typeOf({ closeOnAction: false }), { name: 'inbox-item', data: { source: 'bronos.gmail', id: T.t2, closeOnAction: false } })
   for (const opts of [[], [{ closeOnAction: true }], [{ closeOnAction: 'false' }], [null], ['no']]) {
@@ -393,228 +401,92 @@ test('act open with Inbox\'s closeOnAction: false marks the overlay\'s data; tru
   await b.h.stop()
 })
 
-test('act open with closeOnAction: false through the reviewer: prepare, annotate and Try again all carry it', async () => {
-  const order = []
-  const reviewer = {
-    features: async () => ['prepare', 'fail'],
-    prepare: async (s) => (order.push(['prepare', s.type]), { opened: true }),
-    cancel: async () => ({ closed: true }),
-    fail: async () => ({ failed: true }),
-    annotate: async (s) => (order.push(['annotate', s.type]), { opened: true }),
-  }
-  let down = false
-  const routes = (u) => {
-    if (down && u.pathname.includes(`/threads/${T.t2}`)) throw new TypeError('fetch failed')
-    return null
-  }
-  const b = await signedIn({ reviewer, gmail: { routes } })
-  down = true
-  const kept = { name: 'inbox-item', data: { source: 'bronos.gmail', id: T.t2, closeOnAction: false } }
-  assert.deepEqual(await b.feed.act(T.t2, 'open', { closeOnAction: false }), { ok: true })
-  await until(() => b.h.S.notice && b.h.S.notice.kind === 'error')
-  assert.deepEqual(order, [['prepare', kept]])
-  down = false
-  await b.ctx.serviceEvent('reviewer', 'action', { key: `gmail:${T.t2}`, id: 'retry', caller: 'bronos.gmail' })
-  await until(() => order.length === 3)
-  assert.deepEqual(order.slice(1), [['prepare', kept], ['annotate', kept]], 'Try again opens the way the first open did')
-  await b.h.writesIdle()
-  await b.h.stop()
-})
-
-test('act open settles once the reader is up, not when the person closes it; a later failure is a notice', async () => {
-  // The read of T.t1 is slow: it fails after the reader counted as up (OVERLAY_SETTLE_MS).
+test('act open settles once the window is up, not when the person closes it; a later failure is the window\'s error page and a notice', async () => {
+  // The read of T.t1 is slow: it fails after the window counted as up (the settle time).
   let slow = false
   const routes = async (u) => {
-    if (slow && u.pathname.endsWith(`/threads/${T.t1}`)) await new Promise((r) => setTimeout(r, 700))
+    if (slow && u.pathname.endsWith(`/threads/${T.t1}`)) await new Promise((r) => setTimeout(r, 300))
     return null
   }
   const b = await signedIn({ gmail: { routes } })
-  // Our own reader page stays open (its result never settles), as it does until the person closes it.
-  const start = b.ctx.overlay.start
-  b.ctx.overlay.start = (spec) => ({ ...start(spec), result: new Promise(() => {}) })
   const late = new Promise((r) => setTimeout(() => r('late'), 1000))
   assert.deepEqual(await Promise.race([b.feed.act(T.t2, 'open'), late]), { ok: true })
-  await until(() => b.ctx.overlays.some((o) => o.posts.some((m) => m.type === 'doc')))
-  // The thread read fails after the reader started (gone at Google): act already answered ok, the panel says why.
+  // The thread read fails after the window started (gone at Google): act already answered ok, the window and the panel say why.
   delete b.gmail.threads[T.t1]
   slow = true
-  assert.deepEqual(await b.feed.act(T.t1, 'open'), { ok: true })
+  assert.deepEqual(await Promise.race([b.feed.act(T.t1, 'open'), late]), { ok: true })
+  const o = b.ctx.overlays[1]
+  o.connect(OWNER)
   await until(() => b.h.S.notice && b.h.S.notice.kind === 'error')
   assert.match(b.h.S.notice.text, /^Could not open the mail: /)
+  await until(() => kitView(o, 'c-owner').phase === 'failed')
+  assert.match(kitView(o, 'c-owner').failed.message, /^Could not load this mail: /)
   await b.h.stop()
 })
 
-// Round-2 review: act answered ok before anything was on screen, so a failed read went only to this
-// panel's notice and Inbox ended the item's "back" mark for an open the person never saw.
-test('act open with nothing on screen yet (a reviewer without prepare, or a prepare that failed): a failed read is the act\'s refusal', async () => {
-  const annotated = []
-  const reviewers = {
-    'no prepare': { annotate: async (s) => (annotated.push(s.key), { opened: true }) },
-    'prepare failed': {
-      prepare: async () => {
-        throw new Error('reviewer: the review overlay did not open: overlay: at most 3 open')
-      },
-      cancel: async () => ({ closed: false }),
-      annotate: async (s) => (annotated.push(s.key), { opened: true }),
-    },
-  }
-  for (const [name, reviewer] of Object.entries(reviewers)) {
-    const b = await signedIn({ reviewer })
-    delete b.gmail.threads[T.t1]
-    const r = await b.feed.act(T.t1, 'open')
-    assert.equal(r.ok, false, name)
-    assert.match(r.message, /^gmail: /, name)
-    assert.equal(b.ctx.overlays.length, 0, `${name}: no reader page either`)
-    // The same reviewer opens a thread that can be read: ok once the reviewer's overlay is filled.
-    assert.deepEqual(await b.feed.act(T.t2, 'open'), { ok: true }, name)
-    assert.deepEqual(annotated.splice(0), [`gmail:${T.t2}`], name)
-    await b.h.stop()
-  }
-})
-
-// Round-3 review: an open that ended without anything on screen (the reviewer refused the mail, or
-// the app refused the reader page) set the panel's notice and returned, and act still answered ok.
-test('act open: a reviewer (without prepare) refusing the mail is the act\'s refusal, with the notice\'s text', async () => {
-  const reviewer = {
-    annotate: async () => {
-      throw new Error('reviewer: the review overlay did not open: overlay: at most 3 open')
-    },
-  }
-  const b = await signedIn({ reviewer })
+// Round-3/4 reviews: an open that ended without anything on screen answered ok. Main's refusal (3 open, 10 a
+// minute) rejects the handle's result a moment later; a start that throws is one too.
+test('act open: the app refusing the window is the act\'s refusal with its reason, and nothing is marked read', async () => {
+  const b = await signedIn({ project: { markReadOnOpen: true }, overlayRefuse: 'overlay: bronos.gmail already has 3 overlays open' })
   const r = await b.feed.act(T.t2, 'open')
   assert.equal(r.ok, false)
-  assert.match(r.message, /^gmail: The reviewer could not open the mail: .*at most 3 open/)
-  assert.equal(b.h.S.notice.kind, 'error', 'the panel says it too')
-  assert.equal(b.ctx.overlays.length, 0)
-  await b.h.stop()
-})
-
-test('act open: the app refusing our reader page is the act\'s refusal, with the notice\'s text', async () => {
-  const b = await signedIn()
+  assert.match(r.message, /^gmail: Cannot open the mail: overlay: bronos\.gmail already has 3 overlays open/)
   b.ctx.overlay.start = () => {
     throw new Error('overlay: at most 3 open')
   }
-  const r = await b.feed.act(T.t2, 'open')
-  assert.equal(r.ok, false)
-  assert.match(r.message, /^gmail: Cannot open the reader: overlay: at most 3 open/)
-  await b.h.stop()
-})
-
-// Round-4 review: main never throws from start(); its refusal (3 open, 10 a minute) rejects the
-// handle's result a moment later, and act answered ok for a reader page that never opened. With the
-// bundled reviewer the same refusal makes prepare reject, so nothing counted as shown either.
-test('act open: a reader page whose result rejects (main refused it) is the act\'s refusal, and nothing is marked read', async () => {
-  const b = await signedIn({ project: { markReadOnOpen: true } })
-  const start = b.ctx.overlay.start
-  b.ctx.overlay.start = (spec) => {
-    const h = start(spec)
-    const result = Promise.reject(new Error('overlay: bronos.gmail already has 3 overlays open'))
-    result.catch(() => {})
-    return { ...h, result }
-  }
-  const r = await b.feed.act(T.t2, 'open')
-  assert.equal(r.ok, false)
-  assert.match(r.message, /^gmail: Cannot open the reader: overlay: bronos\.gmail already has 3 overlays open/)
+  const r2 = await b.feed.act(T.t2, 'open')
+  assert.equal(r2.ok, false)
+  assert.match(r2.message, /^gmail: Cannot open the mail: overlay: at most 3 open/)
   await b.h.writesIdle()
   assert.deepEqual(b.gmail.state.modifies, [], 'a mail never shown stays unread')
   await b.h.stop()
 })
 
-test('act open: a refused prepare is no open; the loader the person closed (annotate { opened: false }) marks nothing read', async () => {
-  const annotated = []
-  let answer = { opened: true }
-  const reviewer = {
-    prepare: async () => {
-      throw new Error('reviewer: the loading overlay did not open: overlay: at most 3 open')
-    },
-    cancel: async () => ({ closed: false }),
-    annotate: async (s) => (annotated.push(s.key), answer),
-  }
-  const b = await signedIn({ reviewer, project: { markReadOnOpen: true } })
-  // The loader was closed while the mail was read: the reviewer answers { opened: false }.
-  answer = { opened: false }
-  const r = await b.feed.act(T.t2, 'open')
-  assert.equal(r.ok, false, 'no prepared overlay and nothing annotated on screen')
-  assert.deepEqual(annotated.splice(0), [`gmail:${T.t2}`])
-  await b.h.writesIdle()
-  assert.deepEqual(b.gmail.state.modifies, [], 'a mail never shown stays unread')
-  // Shown: marked read now.
-  answer = { opened: true }
-  assert.deepEqual(await b.feed.act(T.t2, 'open'), { ok: true })
-  await b.h.writesIdle()
-  assert.deepEqual(b.gmail.state.modifies.map((m) => m.id), [T.t2])
-  await b.h.stop()
-})
-
-// A failed read used to cancel the reviewer's loader: a network outage made the overlay flash open
-// and shut with no reason. With the reviewer's fail (cc-cockpit 0.13.2) the loader shows the error with
-// Try again; the act contract is unchanged (the loader was on screen: ok at prepare), nothing is marked
-// read, and Try again opens the mail in the same overlay.
-test('act open: a read that fails after prepare leaves the error page; Try again opens the mail; nothing is marked read until then', async () => {
-  const order = []
-  const annotated = []
-  const reviewer = {
-    features: async () => ['prepare', 'fail'],
-    prepare: async (s) => (order.push(['prepare', s.key]), { opened: true }),
-    cancel: async (s) => (order.push(['cancel', s.key]), { closed: true }),
-    fail: async (s) => (order.push(['fail', s]), { failed: true }),
-    annotate: async (s) => (order.push(['annotate', s.key]), annotated.push(s.key), { opened: true }),
-  }
+// A failed read used to close the loader: a network outage made the overlay flash open and shut with no reason.
+// The window shows the error with Try again (the owner's); nothing is marked read until an owner has the mail.
+test('act open: a read that fails leaves the error page; Try again opens the mail; nothing is marked read until then', async () => {
   let down = false
   const routes = (u) => {
     if (down && u.pathname.includes(`/threads/${T.t2}`)) throw new TypeError('fetch failed')
     return null
   }
-  const b = await signedIn({ reviewer, gmail: { routes }, project: { markReadOnOpen: true } })
+  const b = await signedIn({ gmail: { routes }, project: { markReadOnOpen: true } })
   down = true
   assert.deepEqual(await b.feed.act(T.t2, 'open'), { ok: true })
-  await until(() => order.length === 2)
+  const o = b.ctx.overlays[0]
+  o.connect(OWNER)
+  await until(() => kitView(o, 'c-owner').phase === 'failed')
+  assert.deepEqual(kitView(o, 'c-owner').failed, { type: 'cc-kit.failed', message: "Can't reach Gmail: cannot reach gmail.googleapis.com: fetch failed", retry: true })
   await b.h.writesIdle()
-  const key = `gmail:${T.t2}`
-  assert.deepEqual(order, [['prepare', key], ['fail', { key, message: "Can't reach Gmail: cannot reach gmail.googleapis.com: fetch failed", retry: true }]])
   assert.deepEqual(b.gmail.state.modifies, [], 'a mail never shown stays unread')
-  await until(() => b.h.S.notice && b.h.S.notice.kind === 'error')
-  // Try again: only our own caller and key count.
-  await b.ctx.serviceEvent('reviewer', 'action', { key, id: 'retry', caller: 'someone.else' })
-  await b.ctx.serviceEvent('reviewer', 'action', { key: 'gmail:other', id: 'retry', caller: 'bronos.gmail' })
-  assert.equal(order.length, 2)
   down = false
-  await b.ctx.serviceEvent('reviewer', 'action', { key, id: 'retry', caller: 'bronos.gmail' })
-  await until(() => annotated.length === 1)
+  o.send({ type: 'cc-kit.retry' }, OWNER)
+  await until(() => kitView(o, 'c-owner').phase === 'ready')
   await until(() => b.gmail.state.modifies.length === 1)
-  assert.deepEqual(order.slice(2), [['prepare', key], ['annotate', key], ['cancel', key]])
   assert.deepEqual(b.gmail.state.modifies.map((m) => m.id), [T.t2], 'shown now: marked read')
   await b.h.stop()
 })
 
-test('act open: a reviewer without fail (an older app) cancels the loader on a failed read, as before', async () => {
-  const order = []
-  const reviewer = {
-    features: async () => ['prepare'],
-    prepare: async (s) => (order.push(['prepare', s.key]), { opened: true }),
-    cancel: async (s) => (order.push(['cancel', s.key]), { closed: true }),
-    annotate: async () => ({ opened: true }),
-  }
-  const b = await signedIn({ reviewer })
-  delete b.gmail.threads[T.t2]
-  await b.feed.act(T.t2, 'open')
-  await until(() => order.length === 2)
-  assert.deepEqual(order, [['prepare', `gmail:${T.t2}`], ['cancel', `gmail:${T.t2}`]])
-  await b.h.stop()
-})
-
-test('markReadOnOpen: our reader page closed before the mail reached it marks nothing read', async () => {
-  const b = await signedIn({ reviewer: null, project: { markReadOnOpen: true } })
-  // The fake page ends at once (dismissed): the person closed the loader while the mail was read.
+test('markReadOnOpen: marked read once an owner\'s copy has the mail; a window only a guest saw, or closed first, marks nothing', async () => {
+  const b = await signedIn({ project: { markReadOnOpen: true } })
+  // Closed (Esc) before anyone had the mail.
   await b.ctx.sendPanel({ type: 'open', id: T.t2 })
+  b.ctx.overlays[0].close()
   await b.h.writesIdle()
-  assert.ok(b.ctx.overlays.length >= 1)
   assert.deepEqual(b.gmail.state.modifies, [])
-  // A page that stays open gets the mail: marked read.
-  const start = b.ctx.overlay.start
-  b.ctx.overlay.start = (spec) => ({ ...start(spec), result: new Promise(() => {}) })
+  // A guest looking is not the person reading.
   assert.deepEqual(await b.feed.act(T.t2, 'open'), { ok: true })
+  const o = b.ctx.overlays[1]
+  o.connect(READER)
+  await until(() => kitView(o, 'c-read').phase === 'ready')
+  await b.h.writesIdle()
+  assert.deepEqual(b.gmail.state.modifies, [])
+  // The owner's copy: marked read, once.
+  o.connect(OWNER)
   await until(() => b.gmail.state.modifies.length === 1)
+  o.disconnect(OWNER)
+  o.connect({ ...OWNER, copy: 'c-owner-2' })
+  await b.h.writesIdle()
   assert.deepEqual(b.gmail.state.modifies.map((m) => m.id), [T.t2])
   await b.h.stop()
 })
@@ -750,8 +622,10 @@ test('alert groups on: act open opens the group the way its row does (all its th
   assert.deepEqual(await b.feed.act('alert:HighCPU', 'open'), { ok: true })
   await until(() => b.gmail.calls.some((c) => c.path.endsWith(`/threads/${T.a1}`) && /format=full/.test(c.url)))
   await until(() => b.gmail.calls.some((c) => c.path.endsWith(`/threads/${T.a2}`) && /format=full/.test(c.url)))
-  await until(() => b.ctx.overlays.some((o) => o.posts.some((m) => m.type === 'doc')))
   const o = b.ctx.overlays[b.ctx.overlays.length - 1]
+  o.connect(OWNER)
+  await until(() => kitView(o, 'c-owner').phase === 'ready')
+  assert.match(kitView(o, 'c-owner').state.html, /2 threads of this alert/)
   assert.deepEqual(o.spec.type, { name: 'inbox-item', data: { source: 'bronos.gmail', id: 'alert:HighCPU' } })
   await b.h.writesIdle()
   await b.h.stop()
