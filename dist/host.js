@@ -1111,7 +1111,7 @@ function start(ctx, io = {}) {
   /**
    * The "Linked issue KEY" chip of an app without parts: the owner's click only (it opens a window or a browser tab
    * on the owner's screen), for the key this window found, never one the page names. The Jira plugin's openIssue
-   * (its own window, v2) when it has one; else, or with no Jira in the project, the issue's page in the browser of
+   * (its own window; an optional method of the jira service, still major 1) when it has one; else, or with no Jira in the project, the issue's page in the browser of
    * the clicking view.
    */
   async function openLinkedIssue(win, key, from) {
@@ -1122,7 +1122,7 @@ function start(ctx, io = {}) {
         return
       } catch (e) {
         const msg = e && e.message ? e.message : String(e)
-        // A Jira plugin before 0.9.0 (service v1) has no openIssue: its page in the browser instead.
+        // A Jira plugin before 0.9.0 has no openIssue (optional; the service stays major 1): its page in the browser instead.
         if (!/has no method "openIssue"/.test(msg)) return setNotice(`Could not open ${key}: ${msg}`, 'error')
       }
     }

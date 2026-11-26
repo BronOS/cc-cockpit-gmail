@@ -356,8 +356,8 @@ ported, its text and the user's site and name not).
   mail. On an app without parts the toolbar has a "Linked issue KEY" chip: a button in the owner's
   copy (`chip.canOpen`), plain text in a guest's. A click posts `openIssue`; the host acts only for
   the owner's `from` and the key this window found, never one the page names: the `jira` service's
-  `openIssue(key)` (its own window; raced against 5 s), else, for a Jira plugin before 0.9.0 (service
-  v1, no `openIssue`), the issue's page in the browser of the clicking view (`ctx.openExternal(url, {
+  `openIssue(key)` (its own window; raced against 5 s; an optional method, the service stays major 1),
+  else, for a Jira plugin before 0.9.0 (no `openIssue`), the issue's page in the browser of the clicking view (`ctx.openExternal(url, {
   view })`). Any other failure of `openIssue` is a panel notice.
 - `ccc gmail status` has a `jira` line (on / off).
 
