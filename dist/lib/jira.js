@@ -1,9 +1,9 @@
 'use strict'
 // Mail from Jira (design "Jira mail", 0.2.0): with the bronos.jira plugin enabled in the project,
-// its `jira` service (v1) says which addresses Jira's notification mails come from, what an issue's
-// status is now, and gives the issue as a reviewer document. Without it nothing here runs and the
-// plugin works as 0.1.0 did. The pure parts: which mail is Jira's and about which issue, the triage
-// hints, the lookup cache, and the "Jira issue" section of the thread view.
+// its `jira` service says which addresses Jira's notification mails come from and what an issue's
+// status is now. Without it nothing here runs and the plugin works as 0.1.0 did. The pure parts: which
+// mail is Jira's and about which issue (the mail window announces that key, 0.7.0: the Jira plugin draws
+// the issue itself, D13), the triage hints and the lookup cache.
 //
 // - From Jira: a message whose sender is one of the service's senders (`jira@<site host>` unless
 //   the Jira plugin's setting says otherwise). Its issue: the first issue key in the subject, else
@@ -35,7 +35,6 @@ const ERROR_MS = 60000 // a failed lookup (Jira down, busy) is tried again after
 const MAX_CACHED = 300
 const MAX_STARTED = 10 // lookups started per triage round (bronos.jira allows 30 a minute)
 const SITE_TTL_MS = 5 * 60000
-const ASIDE_MAX = 90000 // below the reviewer's 100,000 characters of aside (and of a companion's facts)
 
 /** The first issue key in a subject (`[JIRA] (ABC-12) Fix login`, `ABC-12 Fix login`), or null. */
 function keyFromSubject(subject) {
@@ -227,10 +226,7 @@ function createSiteCache(o) {
   }
 }
 
-// ---- the thread view ----
-
-const IMAGE_URL = /^data:image\/(png|jpeg|gif|webp);base64,[A-Za-z0-9+/=]+$/
-const ASSET_ID = /^[A-Za-z0-9]{1,64}$/
+// ---- the mail window ----
 
 /**
  * The issue of a thread opened in full: `{ key }` when a message is from Jira, else null. Subject
@@ -247,156 +243,7 @@ function threadIssue(t, j) {
   return key ? { key } : null
 }
 
-/** Headings two levels down (h1 -> h3, at most h6): the issue sits under the mail's h1 and the section's h2. */
-function shiftHeadings(html) {
-  return html.replace(/<(\/?)h([1-6])(?=[\s>])/g, (_, slash, n) => `<${slash}h${Math.min(6, Number(n) + 2)}`)
-}
-
-/**
- * The service's document() answer, checked (it comes from another plugin): html a string within
- * `maxHtmlBytes`, assets pictures as data: URLs with plain ids not used by the mail's own, the title
- * one line of at most 200 chars (else `Jira issue KEY`), the details column (`aside`) only when it is
- * a string within ASIDE_MAX (else null). Returns `{ html, assets, title, aside }` or `{ error }`.
- */
-function checkDocument(d, maxHtmlBytes, takenIds) {
-  if (!d || typeof d !== 'object' || typeof d.html !== 'string') return { error: 'the Jira plugin sent no document' }
-  if (Buffer.byteLength(d.html, 'utf8') > maxHtmlBytes) return { error: 'the issue is too long to show with the mail' }
-  if (d.html.includes('\0')) return { error: 'the Jira plugin sent a document with a NUL byte' }
-  const assets = []
-  for (const a of Array.isArray(d.assets) ? d.assets : []) {
-    if (!a || typeof a.id !== 'string' || !ASSET_ID.test(a.id) || takenIds.has(a.id)) continue
-    if (typeof a.dataUrl !== 'string' || a.dataUrl.length > 1000000 || !IMAGE_URL.test(a.dataUrl)) continue
-    const mime = a.dataUrl.slice(5, a.dataUrl.indexOf(';'))
-    assets.push({ id: a.id, name: typeof a.name === 'string' ? cut(a.name, 200) : a.id, mime, dataUrl: a.dataUrl })
-  }
-  const title = typeof d.title === 'string' ? cut(oneLine(d.title), 200) : ''
-  const key = typeof d.key === 'string' && /^[A-Z][A-Z0-9_]{0,49}-[1-9][0-9]{0,9}$/.test(d.key) ? d.key : null
-  const aside = typeof d.aside === 'string' && d.aside && d.aside.length <= ASIDE_MAX && !d.aside.includes('\0') ? d.aside : null
-  return { html: d.html, assets, title: title || (key ? `Jira issue ${key}` : 'Jira issue'), aside }
-}
-
-/**
- * The issue as the reviewer's `companion` (cc-cockpit 0.9.3+): beside the mail instead of below it.
- * `checked` is checkDocument's answer, `assets` the pictures that still fit beside the mail's (the
- * reviewer's budget is one for both), `url` the issue's browse URL; its facts are the document's own
- * details column, else the ones jiraSection makes from issue() (`fallbackFacts`), else none. Its
- * header bar reads `Jira · KEY` with an "Open in Jira ↗" button.
- */
-function jiraCompanion({ key, checked, assets, url, fallbackFacts }) {
-  // The column's header bar: "Jira · KEY" and an "Open in Jira ↗" button.
-  const c = { title: checked.title, html: checked.html, label: `Jira · ${key}`, urlLabel: 'Jira' }
-  const facts = checked.aside || fallbackFacts || ''
-  if (facts) c.facts = facts
-  if (typeof url === 'string' && /^https:\/\//.test(url)) c.url = url
-  if (assets.length) c.assets = assets
-  return c
-}
-
-/**
- * The "Jira issue KEY" section below the mail and its rows for the details column.
- * @param {object} o
- * @param {string} o.key
- * @param {string|null} o.url the issue's browse URL (the service's), http(s)
- * @param {object|null} o.issue the service's issue() answer, or null
- * @param {{ html: string }|null} o.doc checkDocument's answer, or null
- * @param {string} [o.note] why the issue is not shown (a failure), short
- * @param {(s: string) => string} o.esc
- */
-function jiraSection(o) {
-  const { esc } = o
-  const url = typeof o.url === 'string' && /^https:\/\//.test(o.url) ? o.url : null
-  const link = url ? `<a href="${esc(url)}">${esc(o.key)}</a>` : esc(o.key)
-  const parts = [`<h2>Jira issue ${link}</h2>`]
-  if (o.doc) parts.push(shiftHeadings(o.doc.html))
-  else parts.push(`<p class="muted"><em>The issue is not shown here${o.note ? `: ${esc(cut(oneLine(o.note), 300))}` : ''}.</em></p>`)
-  const i = o.issue
-  const row = (label, value) => (value ? `<dt>${esc(label)}</dt><dd>${value}</dd>` : '')
-  const aside = i
-    ? [
-        '<dl class="facts">',
-        row('Jira issue', link),
-        row('Status', i.status ? `<span class="lozenge lozenge-${i.done ? 'success' : i.category === 'indeterminate' ? 'info' : 'neutral'}">${esc(cut(i.status, 100))}</span>` : ''),
-        row('Priority', i.priority ? esc(cut(i.priority, 100)) : ''),
-        row('Assignee', i.assignee ? `<span class="person">${esc(cut(i.assignee, 200))}</span>${i.mine ? ' <span class="muted">(you)</span>' : ''}` : '<em>Unassigned</em>'),
-        '</dl>',
-      ].join('')
-    : ''
-  return { html: parts.join('\n'), aside }
-}
-
-// ---- the related card (0.6.0, the mail layout) ----
-//
-// At the top of a Jira mail: a JIRA badge, the key and the issue's summary, and a status line, with
-// an Open in Jira button. The summary and the status come from the Jira plugin (issue(), asked for
-// the thread view anyway); what the mail itself says fills in when Jira does not answer: the summary
-// from the subject, the status change from the body ("Status: Backlog → Ready to Test"). The change
-// a mail states is shown even when the issue's current status is known: it is what the mail is
-// about. Open is a link to the issue (the browse URL the service gave, else `<site>/browse/<key>`),
-// which the reviewer opens in the browser: Gmail has no path of its own into the Jira plugin's
-// overlay (Jira's inbox-feed `act` only knows the issues its own panel shows), and the overlay beside
-// the mail (the companion) already has the issue itself.
-
-// "Status: Backlog → Ready to Test", "Status Backlog -> Done" (one line; the arrow may have been a
-// picture whose alt the text kept). Either side 1-60 characters, no colon in the old one.
-const CHANGE = /\bstatus\b[ \t]*:?[ \t]*\n?[ \t]*([^\n:→]{1,60}?)[ \t]*(?:→|->|⟶|⇒|=>)[ \t]*([^\n]{1,60}?)[ \t]*(?:\n|$)/i
-
-/** The status change a mail's text states, `{ from, to }`, or null. */
-function statusChange(text) {
-  const m = CHANGE.exec(String(text || ''))
-  if (!m) return null
-  const from = oneLine(m[1])
-  const to = oneLine(m[2])
-  return from && to && from.toLowerCase() !== to.toLowerCase() ? { from, to } : null
-}
-
-/** The summary a Jira subject carries: `[JIRA] (KEY) Summary`, `[Acme] (KEY) Summary`, `Re: KEY Summary` -> `Summary`, or ''. */
-function summaryFromSubject(subject, key) {
-  let t = String(subject || '')
-  for (let i = 0; i < 5 && /^\s*(?:re|fw|fwd|aw|wg)\s*:/i.test(t); i++) t = t.replace(/^\s*(?:re|fw|fwd|aw|wg)\s*:/i, '')
-  // The tags Jira puts first: `[JIRA]`, or the site's name (`[Acme]`), at most two.
-  for (let i = 0; i < 2 && /^\s*\[[^\]\n]{1,40}\]/.test(t); i++) t = t.replace(/^\s*\[[^\]\n]{1,40}\]\s*/, '')
-  if (key) t = t.replace(new RegExp(`^\\s*[([]?${key.replace(/[^A-Z0-9_-]/g, '')}[)\\]]?\\s*:?\\s*`), '')
-  return oneLine(t)
-}
-
-/**
- * The card's html (mail layout classes: the reviewer styles them under its mail kind).
- * @param {{ key: string, url?: string, issue?: object | null, change?: { from: string, to: string } | null, subject?: string, esc: Function }} o
- */
-function relatedCard(o) {
-  const { esc } = o
-  const i = o.issue && typeof o.issue === 'object' ? o.issue : null
-  const summary = cut(oneLine((i && i.summary) || summaryFromSubject(o.subject, o.key)), 300)
-  const title = `${esc(o.key)}${summary ? ` · ${esc(summary)}` : ''}`
-  const meta = []
-  if (o.change) {
-    meta.push(`${esc(cut(o.change.from, 60))} <span class="mail-arrow">→</span> <span class="mail-status-to">${esc(cut(o.change.to, 60))}</span>`)
-    // The mail tells of a move that may since have been followed by another: Jira's status, when it differs.
-    if (i && i.status && oneLine(i.status).toLowerCase() !== o.change.to.toLowerCase()) meta.push(`now ${esc(cut(i.status, 100))}`)
-  } else if (i && i.status) meta.push(i.done ? `<span class="mail-status-to">${esc(cut(i.status, 100))}</span>` : esc(cut(i.status, 100)))
-  if (i && i.type) meta.push(esc(cut(i.type, 60)))
-  if (i && i.assignee) meta.push(`${esc(cut(i.assignee, 100))}${i.mine ? ' (you)' : ''}`)
-  const url = typeof o.url === 'string' && /^https:\/\//.test(o.url) ? o.url : null
-  return [
-    '<div class="mail-related"><span class="mail-badge">JIRA</span>',
-    `<div class="mail-related-main"><div class="mail-related-title" title="${esc(`${o.key}${summary ? ` ${summary}` : ''}`)}">${title}</div>`,
-    meta.length ? `<div class="mail-related-meta">${meta.join(' · ')}</div>` : '',
-    '</div>',
-    url ? `<a class="mail-related-open" href="${esc(url)}">Open in Jira</a>` : '',
-    '</div>',
-  ].join('')
-}
-
-/** One line for the text views (`ccc gmail show` keeps the mail alone; the reviewer's text mode gets this). */
-function jiraLine(key, issue, url) {
-  if (!issue) return `Jira issue ${key}${url ? `: ${url}` : ''}`
-  return `Jira issue ${key}: ${oneLine(issue.summary || '')} (${[issue.status, issue.priority, issue.assignee ? `assigned to ${issue.assignee}${issue.mine ? ' (you)' : ''}` : 'unassigned'].filter(Boolean).join(', ')})${url ? ` ${url}` : ''}`
-}
-
 module.exports = {
-  statusChange,
-  summaryFromSubject,
-  relatedCard,
   keyFromSubject,
   keyFromLinks,
   isFromJira,
@@ -406,11 +253,6 @@ module.exports = {
   createLookups,
   createSiteCache,
   threadIssue,
-  shiftHeadings,
-  checkDocument,
-  jiraCompanion,
-  jiraSection,
-  jiraLine,
   MOVED,
   MENTIONED,
   CREATED,

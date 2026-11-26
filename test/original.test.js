@@ -1,15 +1,15 @@
 'use strict'
-// The Original | Reader view (0.6.0, the reviewer's feature 'original'): the original-mode sanitizer
-// (sanitize.js sanitizeOriginal and css.js), the per-sender memory of the view (views.js), and the
-// host: annotate's `originals` and `view`, the reviewer's `view` event remembered for the sender, the
-// default view setting, and the fallbacks to Reader (no HTML part, CSS over the cap, an older reviewer).
+// The Original | Reader view (0.6.0; the mail window's since 0.7.0): the original-mode sanitizer (sanitize.js
+// sanitizeOriginal and css.js), the per-sender memory of the view (views.js), and the host: the window's
+// `originals` and `view`, the owner's switch remembered for the sender, the default view setting, and the
+// fallbacks to Reader (no HTML part, CSS over the cap).
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const host = require('../dist/host')
 const { sanitizeOriginal, sanitizeHtml, remoteAssetId } = require('../dist/lib/sanitize')
 const { sanitizeStylesheet, sanitizeStyle, MAX_CSS } = require('../dist/lib/css')
 const V = require('../dist/lib/views')
-const { fakeGmail, fakeOAuth, fakeCtx, fakeTriage, fakeStorage, tokens, fixture, NOW } = require('./fakes')
+const { fakeGmail, fakeOAuth, fakeCtx, fakeTriage, fakeStorage, tokens, fixture, NOW, kitView, OWNER } = require('./fakes')
 
 // ---- the CSS ----
 
@@ -157,14 +157,6 @@ function threads() {
   }
 }
 
-function reviewerWith(features) {
-  const r = { calls: [], updates: [], features: async () => features }
-  r.annotate = async (spec) => (r.calls.push(spec), { opened: true })
-  r.update = async (u) => (r.updates.push(u), { updated: true })
-  return r
-}
-const ALL = ['companion', 'prepare', 'type', 'mail', 'actions', 'update', 'original']
-
 async function until(fn, ms = 2000) {
   const end = Date.now() + ms
   while (!fn()) {
@@ -173,11 +165,11 @@ async function until(fn, ms = 2000) {
   }
 }
 
-async function signedIn({ reviewer, app = {}, appStorage = fakeStorage() }) {
+async function signedIn({ app = {}, appStorage = fakeStorage() }) {
   const reg = tokens()
   const gmail = fakeGmail({ tokens: reg, threads: threads(), lists: { unread: [ID.jira, ID.plain, ID.heavy], alerts: [], read: [] } })
-  const ctx = fakeCtx({ project: {}, app, oauth: fakeOAuth(reg), triage: fakeTriage(), reviewer, appStorage })
-  const h = host._start(ctx, { setInterval: () => 0, clearInterval: () => {}, fetch: gmail.fetch, now: () => NOW, setTimeout: () => 0, clearTimeout: () => {}, imageWaitMs: 50, remoteWaitMs: 2000, resolve: async () => [], send: async () => ({ status: 404 }) })
+  const ctx = fakeCtx({ project: {}, app, oauth: fakeOAuth(reg), triage: fakeTriage(), appStorage })
+  const h = host._start(ctx, { setInterval: () => 0, clearInterval: () => {}, fetch: gmail.fetch, now: () => NOW, setTimeout: () => 0, clearTimeout: () => {}, imageWaitMs: 50, remoteWaitMs: 2000, resolve: async () => [], send: async () => ({ status: 404 }), overlaySettleMs: 10 })
   await h.ready
   await ctx.sendPanel({ type: 'client', text: CLIENT_FILE })
   await ctx.sendPanel({ type: 'signIn' })
@@ -187,49 +179,51 @@ async function signedIn({ reviewer, app = {}, appStorage = fakeStorage() }) {
   return { ctx, h, appStorage }
 }
 
-test('host: a mail with HTML opens with its original and the Original view; the switch is remembered for the sender', async () => {
-  const reviewer = reviewerWith(ALL)
-  const b = await signedIn({ reviewer })
-  await b.ctx.sendPanel({ type: 'open', id: ID.jira })
-  const c = reviewer.calls[0]
-  assert.equal(c.view, 'original')
-  assert.equal(c.originals.length, 1)
-  assert.equal(c.originals[0].id, 'm1')
-  assert.match(c.originals[0].html, /^<style>\.old\{text-decoration:line-through;color:#bf2600\}<\/style><div><table role="presentation" width="600"><tr><td style="background-color:#e3fcef">/)
+/** Open a row's window from the panel, connect the owner's copy, and wait until it has the mail. */
+async function openWin(b, id) {
+  const n = b.ctx.overlays.length
+  await b.ctx.sendPanel({ type: 'open', id })
+  const o = b.ctx.overlays[n]
+  o.connect(OWNER)
+  await until(() => kitView(o, 'c-owner').phase === 'ready')
+  return { o, s: kitView(o, 'c-owner').state }
+}
+
+test('host: a mail with HTML opens with its original and the Original view; the owner\'s switch is remembered for the sender', async () => {
+  const b = await signedIn({})
+  const { o, s } = await openWin(b, ID.jira)
+  assert.equal(s.view, 'original')
+  assert.equal(s.originals.length, 1)
+  assert.equal(s.originals[0].id, 'm1')
+  assert.match(s.originals[0].html, /^<style>\.old\{text-decoration:line-through;color:#bf2600\}<\/style><div><table role="presentation" width="600"><tr><td style="background-color:#e3fcef">/)
   // The markers: the Reader body of the message and the place of its frame.
-  assert.match(c.html, /<div class="mail-body" data-reader="m1">.*View issue.*<\/div><div data-original="m1"><\/div>/s)
-  // Reader chosen on the page: kept for jira@example.com, and the next open of their mail is in Reader.
-  await b.ctx.serviceEvent('reviewer', 'view', { key: `gmail:${ID.jira}`, view: 'reader', caller: 'bronos.gmail' })
+  assert.match(s.html, /<div class="mail-body" data-reader="m1">.*View issue.*<\/div><div data-original="m1"><\/div>/s)
+  // Reader chosen on the owner's page: kept for jira@example.com, and the next open of their mail is in Reader.
+  o.send({ type: 'view', view: 'reader' }, OWNER)
+  await until(() => b.appStorage.map.has(V.VIEWS_KEY))
   assert.deepEqual(await b.appStorage.get(V.VIEWS_KEY), [['jira@example.com', 'reader']])
-  // Not ours, or a view that is not one: nothing changes.
-  await b.ctx.serviceEvent('reviewer', 'view', { key: `gmail:${ID.jira}`, view: 'original', caller: 'bronos.jira' })
-  await b.ctx.serviceEvent('reviewer', 'view', { key: `gmail:${ID.jira}`, view: 'raw', caller: 'bronos.gmail' })
-  await b.ctx.serviceEvent('reviewer', 'view', { key: 'gmail:unknown', view: 'original', caller: 'bronos.gmail' })
+  // A guest's switch, or a view that is not one: nothing changes.
+  o.send({ type: 'view', view: 'original' }, { view: 'web:3', access: 'write', copy: 'c-owner' })
+  o.send({ type: 'view', view: 'raw' }, OWNER)
+  await new Promise((r) => setTimeout(r, 20))
   assert.deepEqual(await b.appStorage.get(V.VIEWS_KEY), [['jira@example.com', 'reader']])
-  await b.ctx.sendPanel({ type: 'open', id: ID.jira })
-  assert.equal(reviewer.calls[1].view, 'reader')
-  assert.equal(reviewer.calls[1].originals.length, 1, 'the original still goes: the switch is on the page')
+  o.close()
+  await new Promise((r) => setTimeout(r, 0))
+  const again = await openWin(b, ID.jira)
+  assert.equal(again.s.view, 'reader')
+  assert.equal(again.s.originals.length, 1, 'the original still goes: the switch is on the page')
   await b.h.stop()
 })
 
-test('host: the default view setting; Reader alone for a mail with no HTML, CSS over the cap, or an older reviewer', async () => {
-  const reviewer = reviewerWith(ALL)
-  const b = await signedIn({ reviewer, app: { defaultView: 'reader' } })
-  await b.ctx.sendPanel({ type: 'open', id: ID.jira })
-  assert.equal(reviewer.calls[0].view, 'reader')
-  await b.ctx.sendPanel({ type: 'open', id: ID.plain })
-  assert.equal(reviewer.calls[1].originals, undefined)
-  assert.equal(reviewer.calls[1].view, undefined)
-  assert.doesNotMatch(reviewer.calls[1].html, /data-original|data-reader/)
-  await b.ctx.sendPanel({ type: 'open', id: ID.heavy })
-  assert.equal(reviewer.calls[2].originals, undefined)
-  assert.doesNotMatch(reviewer.calls[2].html, /data-original|data-reader|<!--original-->/)
+test('host: the default view setting; Reader alone for a mail with no HTML or CSS over the cap', async () => {
+  const b = await signedIn({ app: { defaultView: 'reader' } })
+  assert.equal((await openWin(b, ID.jira)).s.view, 'reader')
+  const plain = (await openWin(b, ID.plain)).s
+  assert.deepEqual(plain.originals, [])
+  assert.equal(plain.view, 'reader')
+  assert.doesNotMatch(plain.html, /data-original|data-reader/)
+  const heavy = (await openWin(b, ID.heavy)).s
+  assert.deepEqual(heavy.originals, [])
+  assert.doesNotMatch(heavy.html, /data-original|data-reader|<!--original-->/)
   await b.h.stop()
-
-  const older = reviewerWith(['companion', 'prepare', 'type', 'mail', 'actions', 'update'])
-  const o = await signedIn({ reviewer: older })
-  await o.ctx.sendPanel({ type: 'open', id: ID.jira })
-  assert.equal(older.calls[0].originals, undefined)
-  assert.doesNotMatch(older.calls[0].html, /data-original|data-reader/)
-  await o.h.stop()
 })

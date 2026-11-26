@@ -1,9 +1,9 @@
 'use strict'
-// Which view a mail opens in, in the reviewer (0.6.0, its feature 'original'): Original (the mail as
+// Which view a mail opens in, in the mail window (0.6.0): Original (the mail as
 // its sender made it, in a sandboxed frame) or Reader (the clean reading layout). The person's last
 // choice per sender address is kept app-wide (ctx.appStorage, VIEWS_KEY: every window and project
 // sees it, as with the always-show senders), and the app setting `defaultView` covers a sender with
-// no choice yet. The reviewer tells a switch as its service event `view` { key, view, caller }.
+// no choice yet. The window's page tells the owner's switch as its message `view` (a guest's is not kept).
 // Pure, so node:test checks it; the host reads and writes the store.
 
 const VIEWS = ['original', 'reader']

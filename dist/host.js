@@ -31,22 +31,22 @@ const { groupTitle } = require('./lib/alerts')
 const { triageItem } = require('./lib/triage')
 const { walkMessage, decodeText } = require('./lib/mime')
 const { decode } = require('./lib/entities')
-const { threadDocument, buildCards, ACTION_SHOW, ACTION_ALWAYS, REMOTE_BAR_PART } = require('./lib/document')
-const { htmlToText } = require('./lib/sanitize')
+const { threadDocument, buildCards } = require('./lib/document')
 const R = require('./lib/remote')
 const { readableText, discussPrompt, gmailUrl, alertUrl } = require('./lib/readable')
 const { selectImages, gatherImages, imageCache, dataUrlLength, MAX_IMAGE_BYTES, WAIT_MS } = require('./lib/images')
-const { pickTab, isMissingAnnotate } = require('./lib/actions')
+const { pickTab } = require('./lib/actions')
 const { headerSpec } = require('./lib/header')
 const { STEPS, linkUrl } = require('./lib/setup')
 const { runCli } = require('./lib/cli')
 const { jsonFile } = require('./lib/store')
 const F = require('./lib/feed')
 const { hashOf, sha, oneLine, cut, rowId, mapLimit, gmailId, emailAddress, ALERT } = require('./lib/util')
-const { esc } = require('./lib/entities')
 const J = require('./lib/jira')
 const { MAX_TOTAL_CHARS } = require('./lib/images')
 const V = require('./lib/views')
+// The overlay kit's host side (vendored and pinned, D9: vendor/cc-kit, test/kit-pin.test.js).
+const { makePage } = require('../vendor/cc-kit/host/shared-page')
 
 const PANEL = 'main'
 const SOURCE = 'gmail' // the triage source name: verdicts, overrides and cases group by it
@@ -57,40 +57,22 @@ const IMAGE_TIMEOUT_MS = 20000
 const BACKOFF_MAX_MINUTES = 30
 const ALERT_THREADS_SHOWN = 10 // design: opening an alert row shows its newest 10 threads
 const BODY_PART_MAX = 2 * 1024 * 1024 // a text body Gmail did not send inline, fetched apart
-// The reader page gets the html in parts: a page message is at most 1,040,384 chars of JSON.
-const PAGE_HTML_PART = 400000
 // Jira mail (0.2.0, the bronos.jira plugin's `jira` service). A poll waits for Jira at most this long
 // (site() and the lookups of one triage round); what lands later re-judges the rows.
 const JIRA_SITE_WAIT_MS = 2000
 const JIRA_LOOKUP_WAIT_MS = 4000
-// The thread view of a Jira mail: the issue beside the mail (the reviewer's `companion`, cc-cockpit
-// 0.9.3+), else below it. The pictures are one budget for both in the reviewer (8 MiB and 30 in all),
-// so they are split: the issue 7 pictures and 3.5 MiB of them, the mail 8 pictures and 4 MiB. Below
-// the mail the issue also shares the mail's 2 MiB of html and gets at most 800 KB (its oldest
-// comments give way); beside it, it is a document of its own and may take the Jira plugin's 2 MB.
-const JIRA_VIEW_WAIT_MS = 15000
-const JIRA_DOC = { maxHtmlBytes: 800000, maxImages: 7, maxImageChars: 3.5 * 1024 * 1024, waitMs: 8000 }
-const JIRA_COMPANION_DOC = { ...JIRA_DOC, maxHtmlBytes: 2000000 }
-// How long an open waits for the reviewer's features() (a host-local call; a provider still
-// activating makes it wait).
-const FEATURES_WAIT_MS = 2000
 // ctx.overlay.start gives no "shown" signal: main's refusal (3 open, 10 a minute) rejects the handle's
 // `result` within one host-to-main round trip, while an overlay that opened settles only when it
-// closes. Our reader page counts as up once this long passed without a rejection (the bundled
-// reviewer's prepare and annotate wait the same).
+// closes. The mail window counts as up once this long passed without a rejection.
 const OVERLAY_SETTLE_MS = 500
-const MAIL_IMAGES_WITH_JIRA = { max: 8, totalChars: 4 * 1024 * 1024 }
-const MAX_ASSETS = 30 // the reviewer's cap
-// The mails opened in the reviewer's mail layout whose Show images can still be answered (S.views):
-// a click on an older one's bar is told to open the mail again. Each keeps its pictures' URLs only.
-const VIEWS_KEPT = 10
+// The pictures of one mail window: at most this many (with MAX_TOTAL_CHARS of data URLs in all), so the
+// window's state stays a few chunks under the kit's cap and a page holds a mail's worth of pictures.
+const MAX_ASSETS = 30
+// How long the linked-issue chip waits for the Jira plugin's openIssue (a host-local call that resolves once
+// the issue's window is up).
+const OPEN_ISSUE_WAIT_MS = 5000
 // ctx.appStorage key of the always-show senders (app-wide: the settings page edits it in any window).
 const SENDERS_KEY = 'imageSenders'
-// The reviewer an older app's overlays are trusted from (one without ctx.services.provider, which
-// cannot name the provider a project picked): the bundled one, since a `cockpit.*` id loads only from
-// the app's own bundle. A newer app names the picked `reviewer` instead (reviewerId), so a
-// replacement reviewer gets our item buttons and the bundled one, not picked, does not.
-const FALLBACK_REVIEWER_ID = 'cockpit.reviewer'
 
 let instance = null
 
@@ -100,7 +82,7 @@ function apiGaps(ctx) {
   if (!ctx.oauth || typeof ctx.oauth.authorize !== 'function' || typeof ctx.oauth.refresh !== 'function') gaps.push('ctx.oauth')
   if (!ctx.secrets || typeof ctx.secrets.get !== 'function') gaps.push('ctx.secrets')
   if (!ctx.panels || typeof ctx.panels.header !== 'function') gaps.push('ctx.panels.header')
-  // ctx.openExternal came with the reviewer's `aside` (0.9.1): it stands in for that, too.
+  // ctx.openExternal came with cc-cockpit 0.9.1: it stands in for that version.
   if (typeof ctx.openExternal !== 'function') gaps.push('ctx.openExternal')
   return gaps
 }
@@ -113,7 +95,6 @@ function start(ctx, io = {}) {
   const fetchFn = io.fetch || globalThis.fetch
   const now = io.now || Date.now
   const triage = ctx.services.use('triage')
-  const reviewer = ctx.services.use('reviewer')
   const jira = ctx.services.use('jira')
   const cacheFile = jsonFile(ctx.dataDir, 'cache.json')
   const abort = new AbortController()
@@ -134,8 +115,6 @@ function start(ctx, io = {}) {
     sigs: {}, // row id -> hash of the triage item it was judged on
     triageError: null,
     classifying: Promise.resolve(),
-    annotateMissing: false, // set when a call proved the reviewer has no annotate
-    htmlRejected: null, // the reviewer's message when annotate took text but refused html
     labels: null, // label id -> name, read once a run when a thread shows a user label
     ui: { collapsed: {}, expanded: {} }, // per lane id; `expanded` = Show all pressed
     notice: null, // { text, kind: 'info'|'error' } after an action, until dismissed or replaced
@@ -147,17 +126,12 @@ function start(ctx, io = {}) {
     scopePromptHidden: false, // "Not now" on the sign-in-again prompt, for this run
     jiraKeys: new Map(), // row id -> the issue key of a Jira mail (classifyChanged), for the inbox-feed
     // Remote pictures (0.6.0): the app settings (Ask / Always, the proxy), the always-show senders as
-    // last read from ctx.appStorage (read again on every open: another window may have changed it),
-    // the reviewer keys the person pressed Show images on this run, and the open mails' pictures not
-    // loaded yet (key -> { rest, room, address, loading }, the newest VIEWS_KEPT).
+    // last read from ctx.appStorage (read again on every open: another window may have changed it), and
+    // the window keys the owner pressed Show images on this run (the next open loads them at once). The
+    // pictures an open window has not loaded yet are its own (win.remote).
     app: readAppSettings(ctx.settings && ctx.settings.app),
     senders: [],
     shownKeys: new Set(),
-    views: new Map(),
-    // The Original | Reader view (0.6.0, the reviewer's 'original'): the reviewer key of each mail
-    // opened with originals -> its sender's address, so the `view` event's switch is remembered for
-    // that sender (the newest VIEWS_KEPT).
-    viewSenders: new Map(),
     stopped: false,
   }
   const cfg = () => S.settings.cfg
@@ -243,9 +217,6 @@ function start(ctx, io = {}) {
   function triageOn() {
     return ctx.services.available('triage')
   }
-  function annotateOn() {
-    return !S.annotateMissing && ctx.services.available('reviewer')
-  }
   function jiraOn() {
     return ctx.services.available('jira')
   }
@@ -281,90 +252,36 @@ function start(ctx, io = {}) {
   /** Resolves null once an overlay is up (no refusal within OVERLAY_SETTLE_MS, or it already ended), else main's refusal. */
   function overlayRefusal(handle) {
     let timer
-    const wait = new Promise((resolve) => (timer = setTimeout(resolve, OVERLAY_SETTLE_MS, null)))
+    const wait = new Promise((resolve) => (timer = setTimeout(resolve, io.overlaySettleMs === undefined ? OVERLAY_SETTLE_MS : io.overlaySettleMs, null)))
     return Promise.race([handle.result.then(() => null, (e) => e || new Error('refused')), wait]).finally(() => clearTimeout(timer))
   }
 
-  /** A promise that rejects after `ms` (the Jira plugin's calls have no timeout of their own). */
-  function within(p, ms) {
+  /** A promise that rejects after `ms` (another plugin's service calls have no timeout of their own). */
+  function within(p, ms, what) {
     let timer
-    return Promise.race([p, new Promise((_, rej) => (timer = setTimeout(() => rej(new Error('the Jira plugin did not answer in time')), ms)))]).finally(() => clearTimeout(timer))
+    return Promise.race([p, new Promise((_, rej) => (timer = setTimeout(() => rej(new Error(`${what} did not answer in time`)), ms)))]).finally(() => clearTimeout(timer))
   }
 
   /**
-   * What the reviewer says it can do (its features(), cc-cockpit 0.9.3 on): 'companion' (a second
-   * document beside the first), and from 0.13.0 'mail' (annotate's `kind: 'mail'`, the reading
-   * layout), 'actions' (a document's `data-action` buttons, told as the service event `action`) and
-   * 'update' (assets added to an open document). An older reviewer has no features() (the call
-   * rejects with "has no method") and would ignore those fields, so anything but a yes is a no.
+   * The Jira issue a thread opened in full is about, when it is Jira mail: `{ key, url }` (the issue's page on
+   * the service's site). Only the key leaves this plugin (the window's announce, the linked-issue chip): Gmail
+   * never draws the issue itself (D13); the Jira plugin draws its own part beside the mail. Null for any other
+   * mail, an alert group, or without Jira.
    */
-  async function reviewerFeatures() {
-    try {
-      const f = await within(reviewer.features(), FEATURES_WAIT_MS)
-      return Array.isArray(f) ? f.filter((x) => typeof x === 'string') : []
-    } catch {
-      return []
-    }
-  }
-
-  /**
-   * The issue a thread opened in full is about, when it is Jira mail: `{ key, result, companion }`,
-   * where `result` resolves (never rejects) with `{ issue, doc, note, url }` from the service,
-   * started now so it runs while the mail's pictures download. `companion`: the issue is asked for
-   * to be shown beside the mail (a larger html budget). Null for any other mail or without Jira.
-   */
-  async function jiraThread(t, { companion = false } = {}) {
+  async function jiraIssueOf(t) {
     if (t.alert || !jiraOn()) return null
     const j = await jiraSite.get(JIRA_SITE_WAIT_MS)
     if (!j) return null
     const facts = t.messages.map(compactMessage)
     const texts = []
-    let newest = null // the newest mail from Jira: its status change goes on the mail layout's card
     t.messages.forEach((raw, i) => {
       if (!J.isFromJira(facts[i], j.senders)) return
       const w = walkMessage(raw)
       const extra = t.bodies && t.bodies.get(String(raw.id))
       for (const x of [w.html, w.plain, extra && extra.html, extra && extra.plain]) if (x) texts.push(decode(x))
-      if (!newest || (Number(raw.internalDate) || 0) >= newest.at) newest = { at: Number(raw.internalDate) || 0, w, extra }
     })
     const found = J.threadIssue({ title: t.title, facts, texts }, j)
-    if (!found) return null
-    const key = found.key
-    // "Backlog → Ready to Test" as the mail states it: the plain part, else the html as text with the
-    // pictures' alts (Jira draws the arrow as a picture). Read even when the issue lookup fails.
-    let change = null
-    if (newest) {
-      const plain = newest.w.plain || (newest.extra && newest.extra.plain)
-      const html = newest.w.html || (newest.extra && newest.extra.html)
-      try {
-        change = J.statusChange(plain || (html ? htmlToText(html, { alts: true }) : ''))
-      } catch (e) {
-        ctx.log.warn(`jira: reading the status change of ${key}: ${e.message}`)
-      }
-    }
-    const result = (async () => {
-      const wait = io.jiraViewWaitMs === undefined ? JIRA_VIEW_WAIT_MS : io.jiraViewWaitMs
-      const [i, d] = await Promise.allSettled([within(jira.issue(key, { maxAgeMs: 60000 }), wait), within(jira.document(key, companion ? JIRA_COMPANION_DOC : JIRA_DOC), wait)])
-      const issue = i.status === 'fulfilled' && i.value && typeof i.value === 'object' ? i.value : null
-      const doc = d.status === 'fulfilled' ? d.value : null
-      const note = d.status === 'rejected' ? (d.reason && d.reason.message) || String(d.reason) : ''
-      if (note) ctx.log.warn(`jira: the issue ${key} with the mail: ${note}`)
-      const url = [doc && doc.url, issue && issue.url].find((u) => typeof u === 'string' && u.startsWith(`${j.site}/`)) || `${j.site}/browse/${key}`
-      return { issue, doc, note, url }
-    })()
-    return { key, result, companion, change }
-  }
-
-  /** Jira's pictures that still fit beside the mail's: 30 and 7.5 MiB in all (the reviewer's 8 MiB, with room). */
-  function fitAssets(own, extra) {
-    let total = own.reduce((n, a) => n + a.dataUrl.length, 0)
-    const out = []
-    for (const a of extra) {
-      if (own.length + out.length >= MAX_ASSETS || total + a.dataUrl.length > MAX_TOTAL_CHARS) continue
-      total += a.dataUrl.length
-      out.push(a)
-    }
-    return out
+    return found ? { key: found.key, url: `${j.site}/browse/${found.key}` } : null
   }
 
   // ---- polling ----
@@ -513,11 +430,6 @@ function start(ctx, io = {}) {
     else for (const id of data.ids) force.add(String(id))
     void classifyChanged(force)
   })
-
-  // A click on our document's buttons in the reviewer (0.13.0): see onReviewerAction.
-  if (typeof reviewer.on === 'function') reviewer.on('action', (d) => void onReviewerAction(d).catch((e) => ctx.log.warn(`reviewer action: ${e && e.message ? e.message : e}`)))
-  // The Original | Reader switch on our mail (0.6.0): remembered per sender (onReviewerView).
-  if (typeof reviewer.on === 'function') reviewer.on('view', (d) => void onReviewerView(d).catch((e) => ctx.log.warn(`reviewer view: ${e && e.message ? e.message : e}`)))
 
   // ---- settings ----
 
@@ -744,31 +656,24 @@ function start(ctx, io = {}) {
   }
 
   /**
-   * The thread as HTML plus the image assets: the image parts chosen by images.selectImages, from
-   * the cache or downloaded, waited for at most WAIT_MS. With `jx` (Jira mail) the issue comes too:
-   * as `companion` (annotate's, beside the mail) when `beside` and its document came, else as a
-   * section below the mail (a failed document leaves a short note there).
-   * `mode.mail` (a reviewer with the 'mail' feature): the reading layout, remote pictures as
-   * placeholders the reviewer fills when update() brings them, the issue as a card under the subject,
-   * no details column unless the issue is beside. Else remote pictures loaded are written as
-   * pictures and the others as their labels (an older reviewer, our own reader page).
-   * Remote pictures are loaded now only where showRemote allows (Always, a listed sender, Show images
-   * pressed on this mail this run), alongside the mail's own pictures and the issue; `remote` in the
-   * answer is what is left for a Show images press: `{ rest, room, address }`.
+   * The thread as the window's document: the mail layout (document.js `mail`) with each message's original
+   * beside its Reader rendering (the Original | Reader switch), the details column for the Details tab, and the
+   * pictures: the mail's own parts (images.selectImages, from the cache or downloaded, waited for at most
+   * WAIT_MS) and the remote ones showRemote allows now (Always, a listed sender, Show images pressed on this
+   * mail this run), loaded side by side. The images bar in the html is text only: the page draws Show images
+   * and Always show by what its copy may do (projectFor). `remote` in the answer is what is left for a Show
+   * images press: `{ rest, room, address }`.
    */
-  async function threadView(t, withAside, jx, beside = false, mode = {}) {
-    const mail = Boolean(mode.mail)
+  async function threadView(t) {
     const pics = t.messages.flatMap((m) => walkMessage(m).images.map((i) => ({ ...i, messageId: String(m.id), at: Number(m.internalDate) || 0 })))
-    // With the Jira issue below the mail the picture budget is shared (JIRA_DOC).
-    const { wanted } = selectImages(pics, jx ? MAIL_IMAGES_WITH_JIRA : {})
-    // Remote pictures get what the mail's own pictures (as budgeted, before they are downloaded) and
-    // the issue's (its JIRA_DOC share, whether it uses it or not) leave of the reviewer's 30 / 7.5 MiB,
-    // so the three can be fetched at once and none has to be dropped once they are in.
+    const { wanted } = selectImages(pics, {})
+    // Remote pictures get what the mail's own pictures (as budgeted, before they are downloaded) leave of
+    // MAX_ASSETS and MAX_TOTAL_CHARS, so both can be fetched at once and none has to be dropped once in.
     const room = {
-      count: Math.max(0, MAX_ASSETS - wanted.length - (jx ? JIRA_DOC.maxImages : 0)),
-      chars: Math.max(0, MAX_TOTAL_CHARS - wanted.reduce((n, i) => n + dataUrlLength(i.size === null || i.size === undefined ? MAX_IMAGE_BYTES : i.size, i.mime), 0) - (jx ? JIRA_DOC.maxImageChars : 0)),
+      count: Math.max(0, MAX_ASSETS - wanted.length),
+      chars: Math.max(0, MAX_TOTAL_CHARS - wanted.reduce((n, i) => n + dataUrlLength(i.size === null || i.size === undefined ? MAX_IMAGE_BYTES : i.size, i.mime), 0)),
     }
-    const remoteLoad = startRemote(t, mail, room, mail && Boolean(mode.original))
+    const remoteLoad = startRemote(t, true, room, true)
     let assets = []
     let byKey = new Map()
     if (wanted.length) {
@@ -787,45 +692,15 @@ function start(ctx, io = {}) {
     const remoteAssets = remoteLoad ? (await remoteLoad).assets : []
     const loadedIds = new Set(remoteAssets.map((a) => a.id))
     assets = [...assets, ...remoteAssets]
-    let tail = ''
-    let asideTail = ''
-    let jiraAssets = []
-    let companion = null
-    let related = ''
-    if (jx) {
-      const r = await jx.result
-      const maxHtml = jx.companion ? JIRA_COMPANION_DOC.maxHtmlBytes : JIRA_DOC.maxHtmlBytes
-      const checked = r.doc ? J.checkDocument(r.doc, maxHtml, new Set(assets.map((a) => a.id))) : null
-      const ok = checked && !checked.error ? checked : null
-      // A document asked for with the larger budget does not fit below the mail: there it is too long.
-      const below = ok && Buffer.byteLength(ok.html, 'utf8') > JIRA_DOC.maxHtmlBytes ? null : ok
-      const sec = J.jiraSection({ key: jx.key, url: r.url, issue: r.issue, doc: beside ? ok : below, note: (checked && checked.error) || (ok && !below ? 'the issue is too long to show below the mail' : '') || r.note, esc })
-      if (beside && ok) {
-        // Beside the mail: its own document, its own facts; the mail keeps its html and details alone.
-        companion = J.jiraCompanion({ key: jx.key, checked: ok, assets: fitAssets(assets, ok.assets), url: r.url, fallbackFacts: sec.aside })
-      } else {
-        // Below the mail; any failure leaves the mail alone with a short note.
-        tail = sec.html
-        asideTail = sec.aside
-        if (below) jiraAssets = fitAssets(assets, below.assets)
-      }
-      // The mail layout's card: Jira's summary and status when the lookup answered, else the mail's own
-      // words (its subject, "Backlog → Ready to Test"); Open is a link to the issue, which needs no
-      // Jira call of ours (the reviewer opens links in the browser).
-      if (mail) related = J.relatedCard({ key: jx.key, url: r.url, issue: r.issue, change: jx.change, subject: t.title, esc })
-    }
-    const opts = { title: t.title, messages: t.messages, assets: byKey, bodies: t.bodies, url: t.url, labels: await labelNames(t.messages), note: t.note, mail, original: mail && Boolean(mode.original), now: now(), remote: { loaded: (id) => loadedIds.has(id) } }
+    const opts = { title: t.title, messages: t.messages, assets: byKey, bodies: t.bodies, url: t.url, labels: await labelNames(t.messages), note: t.note, mail: true, original: true, now: now(), remote: { loaded: (id) => loadedIds.has(id) } }
     const built = buildCards(opts)
     const rest = byWeight(built.remote.filter((r) => !loadedIds.has(r.id)))
     // The bar's Always show names the newest sender whose pictures wait (buildCards lists oldest first).
     const waiting = rest.filter((r) => !r.minor)
     const address = waiting.length ? emailAddress(waiting[waiting.length - 1].address) || '' : ''
-    // The mail layout drops the details column (its header has the facts) unless the issue is beside.
-    const aside = Boolean(withAside) && !(mail && !companion)
-    const doc = threadDocument({ ...opts, built, aside, tail, asideTail, related, images: { actions: Boolean(mode.actions), address } })
-    const all = [...assets, ...jiraAssets, ...(companion && Array.isArray(companion.assets) ? companion.assets : [])]
-    const left = { count: Math.max(0, MAX_ASSETS - all.length), chars: Math.max(0, MAX_TOTAL_CHARS - all.reduce((n, a) => n + a.dataUrl.length, 0)) }
-    return { html: doc.html, assets: [...assets, ...jiraAssets], aside: doc.aside, companion, remote: { rest, room: left, address }, originals: doc.originals || [] }
+    const doc = threadDocument({ ...opts, built, aside: true, images: { actions: false, address } })
+    const left = { count: Math.max(0, MAX_ASSETS - assets.length), chars: Math.max(0, MAX_TOTAL_CHARS - assets.reduce((n, a) => n + a.dataUrl.length, 0)) }
+    return { html: doc.html, aside: doc.aside || '', assets, remote: { rest, room: left, address }, originals: doc.originals || [] }
   }
 
   // ---- remote pictures (0.6.0; lib/remote.js has the fetch and its address rules) ----
@@ -897,14 +772,6 @@ function start(ctx, io = {}) {
     return next
   }
 
-  /** Keeps what a Show images press on the mail `key` needs; the oldest past VIEWS_KEPT go. */
-  function rememberView(key, remote) {
-    S.views.delete(key)
-    if (!remote || !remote.rest.length) return
-    S.views.set(key, { rest: remote.rest, room: remote.room, address: remote.address, loading: null })
-    while (S.views.size > VIEWS_KEPT) S.views.delete(S.views.keys().next().value)
-  }
-
   // ---- the Original | Reader view (0.6.0; lib/views.js) ----
 
   /** The address of the thread's newest message's sender (lower case), or ''. */
@@ -912,12 +779,6 @@ function start(ctx, io = {}) {
     const msgs = Array.isArray(t.messages) ? [...t.messages].sort((a, b) => Number(a.internalDate || 0) - Number(b.internalDate || 0)) : []
     const last = msgs[msgs.length - 1]
     return last ? emailAddress(compactMessage(last).address || '') || '' : ''
-  }
-
-  function rememberSender(key, address) {
-    S.viewSenders.delete(key)
-    S.viewSenders.set(key, address)
-    while (S.viewSenders.size > VIEWS_KEPT) S.viewSenders.delete(S.viewSenders.keys().next().value)
   }
 
   /** The per-sender choices from ctx.appStorage ([] when unreadable: the setting decides then). */
@@ -932,52 +793,295 @@ function start(ctx, io = {}) {
     }
   }
 
+  function setNotice(text, kind = 'info') {
+    S.notice = { text: cut(oneLine(text), 600), kind }
+    postState()
+  }
+  // ---- the mail window (0.7.0; the overlay foundation's layout A) ----
+  //
+  // One perView overlay per thread (`windows`, by its key: `gmail:<thread>`, `gmail:alert:<hash>`), opened before
+  // the thread is read so something is on screen at once. The kit's makePage (vendor/cc-kit/host/shared-page.js)
+  // greets each copy with the access the app gave it (owner, a write guest, a read guest; never the page's word),
+  // replays the mail to every copy, keeps the owner's last side tab, and opens only links that are in the mail.
+  // The page (panels/thread.js) draws the mail with the kit's renderer (Reader) or as its sender made it in the
+  // kit's sandboxed frame (Original), the notes (`notes: { key }`: core keeps them, in every view, over Esc) and
+  // the side tabs Details · Ask (core's chat). Discuss with Claude is core's toolbar (onDiscuss).
+  //
+  // What a click may do is decided here by the copy's `from.access` (the app's word), never by what the page drew
+  // (S10): Show images (this mail) for the owner and write guests; Always show from the sender and the remembered
+  // Original | Reader switch for the owner only. A missing or malformed `from` refuses (makePage drops a message
+  // without one before it reaches onWindowMessage; the checks below refuse it again).
+  //
+  // Jira mail (D13): the window announces the issue key (`handle.announce`, refs only, never the mail), and the
+  // Jira plugin may draw its own part beside the mail; Gmail never draws the issue and never widens the window's
+  // sources. An app without parts gets a "Linked issue KEY" chip instead: the owner's click opens the issue (the
+  // jira service's openIssue, else its page in the browser of the clicking view).
+
+  const windows = new Map() // window key -> the open window (win)
+
+  /** Owner or write guest, from the app's `from` only. A missing or malformed `from` refuses: no owner default. */
+  const writer = (from) => Boolean(from) && typeof from === 'object' && (from.access === 'owner' || from.access === 'write')
+  const isOwner = (from) => Boolean(from) && typeof from === 'object' && from.access === 'owner'
+  /** Whether this app has parts (D13): the window can announce and another plugin can draw beside it. */
+  const partsOn = (handle) => typeof handle.announce === 'function' && Boolean(ctx.overlay) && typeof ctx.overlay.part === 'function'
+
   /**
-   * The reviewer's `view` event: the person switched a mail of ours between Original and Reader. Kept
-   * for its sender (read, changed, written: another window may write between, and a lost click is
-   * harmless). `caller` names whose document it was (set by the reviewer), as for actions.
+   * Open (or focus) the window of a row: up at once, filled once the thread is read. `onStarted` (feed act) runs
+   * once the app did not refuse the window. Resolves after the read (a failed read is the window's error page with
+   * Try again, and the panel's notice); throws when the app refused the window or the mail cannot be opened at all.
+   * With markReadOnOpen on (off by default) the thread (an alert row: the threads it shows) is marked read once
+   * an owner's copy has the mail (seenOnOpen), as Gmail does; never for a mail nobody saw.
    */
-  async function onReviewerView(d) {
-    if (!d || typeof d !== 'object' || d.caller !== ctx.pluginId || typeof d.key !== 'string' || !V.VIEWS.includes(d.view)) return
-    const address = S.viewSenders.get(d.key)
-    const store = appStore()
-    if (!address || !store) return
-    const before = V.cleanViews(await store.get(V.VIEWS_KEY))
-    const next = V.chooseView(before, address, d.view)
-    if (next !== before) await store.set(V.VIEWS_KEY, next)
+  async function openThread(id, onStarted) {
+    const win = await showWindow(id)
+    if (onStarted) onStarted()
+    if (win.loaded) return win.loaded
+  }
+
+  /** The window of a row on screen (focused when it was open already), its read started; throws on a refusal. */
+  async function showWindow(id) {
+    await ready
+    if (!signedIn()) throw new Error(auth ? auth.status().signedOutReason || 'Not signed in to Google.' : tooOld)
+    const v = viewKeyOf(id)
+    if (!v) throw new Error('that alert is no longer in the Alerts lane (refresh?)')
+    const open = windows.get(v.key)
+    if (open && !open.ended) {
+      try {
+        open.handle.focus()
+      } catch {}
+      return open
+    }
+    const win = startWindow(id, v)
+    // The read starts now, beside the wait for main's refusal (reading a thread with its pictures takes seconds).
+    // Its failure is handled at once (the window shows it; a rejection left for later is an unhandled one).
+    const loaded = loadWindow(win).catch((e) => {
+      if (win.ended) return
+      const msg = e && e.message ? e.message : String(e)
+      ctx.log.warn(`open ${id}: ${msg}`)
+      setNotice(`Could not open the mail: ${msg}`, 'error')
+    })
+    const refused = await overlayRefusal(win.handle)
+    if (refused) {
+      endWindow(win)
+      throw new Error(`Cannot open the mail: ${refused.message || refused}`)
+    }
+    win.loaded = loaded
+    return win
+  }
+
+  /** The overlay and its page helper; throws when the app refused `start` itself or is too old for copies. */
+  function startWindow(id, v) {
+    const type = overlayType(id)
+    let handle
+    try {
+      handle = ctx.overlay.start({
+        kind: 'html',
+        file: 'panels/thread.html',
+        // The row's subject: the thread is not read yet, and an overlay cannot be retitled.
+        title: cut(oneLine(v.title || ''), 100) || 'Mail',
+        size: 'large',
+        ...(type ? { type } : {}),
+        // Core's notes and Ask (app 0.28.0); an older app ignores the key and the page goes without them.
+        notes: { key: v.key },
+        buttons: [{ id: 'browser', label: 'Open in Gmail ↗' }],
+      })
+    } catch (e) {
+      throw new Error(`Cannot open the mail: ${e && e.message ? e.message : e}`)
+    }
+    // An app before overlays in every view (no onConnect) names no copy and no access: the kit's holder mode (kit
+    // 0.1.1), one page with read access (fail closed: no Show images, no chip action, no Try again, never marked
+    // read on open), while the mail, its links and Discuss with Claude still work.
+    const page = makePage(handle, {
+      ctx,
+      project: (state, from) => projectFor(state, from),
+      // Ask first (D7), then the owner's last used; a read guest starts on Details.
+      tabs: { ids: ['details', 'ask'], first: 'ask' },
+      guestError: 'This mail could not be loaded.',
+    })
+    const win = { id, key: v.key, handle, page, ended: false, t: null, text: '', sender: '', loadSeq: 0, seen: false, loaded: null, state: null, remote: null, issue: null, parts: partsOn(handle) }
+    windows.set(v.key, win)
+    const end = () => endWindow(win)
+    handle.result.then(end, end)
+    page.onMessage((m, from) => onWindowMessage(win, m, from))
+    if (typeof handle.onConnect === 'function') handle.onConnect((from) => onCopy(win, from))
+    if (typeof handle.onButton === 'function') {
+      handle.onButton('browser', (from) => {
+        const url = threadLink(id)
+        if (url) void openFor(url, from)
+      })
+    }
+    // Discuss with Claude (core's toolbar): the mail as text once it is read, else what the feed knows of it.
+    if (typeof handle.onDiscuss === 'function') {
+      handle.onDiscuss(() => (win.t ? { text: discussPrompt(win.t.title, win.t.sender, win.text) } : type ? overlayDiscuss(type.data.id) : null))
+    }
+    // Core's Ask (app 0.28.0): the mail as text for the chat; core already refuses a read guest, and so do we.
+    if (typeof handle.onAsk === 'function') handle.onAsk((from) => (writer(from) && win.t ? { text: win.text } : null))
+    return win
+  }
+
+  function endWindow(win) {
+    if (win.ended) return
+    win.ended = true
+    if (windows.get(win.key) === win) windows.delete(win.key)
+    win.page.dispose()
+  }
+
+  /** Read the thread into the window: loading, then the mail, or the error page with Try again (the owner's). */
+  async function loadWindow(win) {
+    const n = ++win.loadSeq
+    const current = () => !win.ended && n === win.loadSeq
+    win.page.loading()
+    let t
+    let v
+    try {
+      t = await loadThread(win.id)
+      if (!current()) return
+      await loadSenders()
+      v = await threadView(t)
+    } catch (e) {
+      if (current()) {
+        const msg = oneLine(e && e.message ? e.message : String(e))
+        const head = (e && (e.kind === 'network' || e.kind === 'timeout')) || /^cannot reach /i.test(msg) ? "Can't reach Gmail" : 'Could not load this mail'
+        win.page.fail(cut(`${head}: ${msg}`, 300), { retry: () => void loadWindow(win).catch((err) => ctx.log.warn(`retry ${win.key}: ${err && err.message ? err.message : err}`)) })
+      }
+      throw e
+    }
+    if (!current()) return
+    const issue = await jiraIssueOf(t).catch((e) => {
+      ctx.log.warn(`jira: ${e && e.message ? e.message : e}`)
+      return null
+    })
+    // The view a mail with an original opens in: the person's last choice for the sender, else the setting.
+    const sender = threadSender(t)
+    const view = v.originals.length ? V.viewFor(await loadViews(), sender, S.app.defaultView) : 'reader'
+    if (!current()) return
+    win.t = t
+    win.text = cut(readableText({ subject: t.title, messages: t.messages, url: t.url, note: t.note, bodies: t.bodies }), 400000)
+    win.sender = sender
+    win.remote = v.remote.rest.length ? { ...v.remote, loading: null } : null
+    win.issue = issue
+    win.state = {
+      key: win.key,
+      title: t.title,
+      html: v.html,
+      aside: v.aside,
+      assets: v.assets,
+      originals: v.originals,
+      view,
+      // A thread of several mails opens at its newest (last) one; a single mail at its top.
+      start: t.messages.length > 1 ? 'end' : 'top',
+      images: win.remote ? { address: v.remote.address } : null,
+      imagesStatus: '',
+      barHidden: false,
+      chip: issue && !win.parts ? { key: issue.key } : null,
+    }
+    // The links a click may open are the mail's and the details column's (makePage checks every click against this).
+    win.page.set(win.state, { document: `${v.html}\n${v.aside}` })
+    if (issue && win.parts) announce(win, [issue.key])
+    if (win.page.copies().some((c) => isOwner(c.from))) seenOnOpen(win)
   }
 
   /**
-   * A click on a button of our document in the reviewer (its service event `action`, sent to every
-   * user of the service: `caller` names whose document it was, set by the reviewer, so another
-   * plugin's clicks and a forged key of ours both end here). Show images loads this mail's pictures;
-   * Always show from <sender> puts the sender on the list first. The pictures go into the open
-   * document with update() (no new annotate: that would only focus it); the bar goes once one is in,
-   * and stays, with the reason as the status line, when none could be loaded.
+   * What one copy gets: the mail, with the image buttons and the chip's action only where its access allows them
+   * (S10). The host checks each click again by the same `from`; this only keeps a guest's page from drawing them.
    */
-  async function onReviewerAction(d) {
-    if (!d || typeof d !== 'object' || d.caller !== ctx.pluginId || typeof d.key !== 'string') return
-    // Try again on the error page of a failed read (failView).
-    if (d.id === 'retry') return retryOpen(d.key)
-    if (d.id !== ACTION_SHOW && d.id !== ACTION_ALWAYS) return
-    const v = S.views.get(d.key)
-    if (!v) return reviewerUpdate({ key: d.key, status: 'Open this mail again to show its images.' })
-    if (d.id === ACTION_ALWAYS && v.address) {
+  function projectFor(state, from) {
+    if (!state || typeof state !== 'object') return state
+    const images = state.images ? { show: writer(from), always: isOwner(from) && state.images.address ? state.images.address : '' } : null
+    const chip = state.chip ? { key: state.chip.key, canOpen: isOwner(from) } : null
+    return { ...state, images, chip, keepView: isOwner(from) }
+  }
+
+  /**
+   * Tell the window's listeners which issues this mail is about (D13): `kind: 'mail'` and the issue keys only,
+   * never the mail's text (every listener of the window hears it). At most 20 refs of at most 200 characters.
+   */
+  function announce(win, keys) {
+    const refs = keys.filter((k) => typeof k === 'string' && k.length > 0 && k.length <= 200).slice(0, 20)
+    if (!refs.length) return
+    try {
+      win.handle.announce({ kind: 'mail', refs })
+    } catch (e) {
+      ctx.log.info(`announce ${win.key}: ${e && e.message ? e.message : e}`)
+    }
+  }
+
+  /** Marked read on open (markReadOnOpen), once per window, when the mail reached an owner's copy. Never throws. */
+  function seenOnOpen(win) {
+    if (win.seen || !win.t) return
+    win.seen = true
+    const t = win.t
+    if (!cfg().markReadOnOpen || !canWrite() || !t.unreadThreads.length) return
+    void writeReadState(t.unreadThreads, false).then((r) => {
+      if (r.failed && r.failed.length && !r.scope && !S.stopped) setNotice(`Opened, but it could not be marked read in Gmail: ${r.failed[0].message}`, 'error')
+    })
+  }
+
+  /** A copy connected: an owner's marks the mail seen (a guest looking is not the person reading). */
+  function onCopy(win, from) {
+    if (!from || typeof from.copy !== 'string') return
+    if (isOwner(from) && win.t) seenOnOpen(win)
+  }
+
+  /** What a window's page says (the kit's own messages are handled by makePage). `from` is the app's. */
+  function onWindowMessage(win, m, from) {
+    if (!m || typeof m !== 'object' || win.ended) return
+    const log = (what) => (e) => ctx.log.warn(`${what} ${win.key}: ${e && e.message ? e.message : e}`)
+    switch (m.type) {
+      case 'showImages':
+        return void showImages(win, from, false).catch(log('show images'))
+      case 'alwaysShow':
+        return void showImages(win, from, true).catch(log('always show'))
+      case 'view':
+        return void keepView(win, m.view, from).catch(log('view'))
+      case 'openIssue':
+        return void openLinkedIssue(win, m.key, from).catch(log('open issue'))
+    }
+  }
+
+  /**
+   * Show images (this mail): the owner's and a write guest's. Always show from <sender>: the owner's only (it
+   * changes the app-wide list), and it puts the sender on the list first. The pictures go to every copy of the
+   * window; the owner's press also holds for this run (the next open of the mail loads them at once).
+   */
+  async function showImages(win, from, always) {
+    if (always ? !isOwner(from) : !writer(from)) {
+      ctx.log.info(`${always ? 'Always show' : 'Show images'} on ${win.key} refused for ${from && typeof from.access === 'string' ? `a ${from.access} copy` : 'a copy the app named no access for'}`)
+      return
+    }
+    const v = win.remote
+    if (!v) return
+    if (always && v.address) {
       try {
         await changeSenders(v.address, true)
       } catch (e) {
         ctx.log.warn(`adding ${v.address} to the always-show senders failed: ${e.message}`)
       }
     }
-    S.shownKeys.add(d.key)
-    // A second press while the first loads (the reviewer disables the button, but a second button can
-    // be pressed) joins it rather than fetching the same pictures twice.
-    if (!v.loading) v.loading = showPictures(d.key, v).finally(() => (v.loading = null))
+    if (isOwner(from)) S.shownKeys.add(win.key)
+    // A second press while the first loads (another copy's button) joins it rather than fetching twice.
+    if (!v.loading) v.loading = showPictures(win, v).finally(() => (v.loading = null))
     return v.loading
   }
 
-  async function showPictures(key, v) {
-    if (S.app.proxyBroken) return reviewerUpdate({ key, status: 'The image proxy setting is not valid (Settings › Plugins › Gmail): no images are loaded.' })
+  /**
+   * Load the pictures a Show images press asked for and hand them to every copy (one message a picture: each stays
+   * under the page message cap). The bar goes once one is in; it stays, with the reason as its status line, when
+   * none could be loaded. The window's state keeps them too, so a copy that connects later has them.
+   */
+  async function showPictures(win, v) {
+    const done = (status, keepBar, assets = []) => {
+      if (win.ended || !win.state) return
+      if (assets.length) win.state.assets = [...win.state.assets, ...assets]
+      win.state.imagesStatus = status
+      if (!keepBar) {
+        win.state.barHidden = true
+        win.state.images = null
+      }
+      for (const a of assets) win.page.each({ type: 'asset', id: a.id, dataUrl: a.dataUrl })
+      win.page.each({ type: 'images', hideBar: !keepBar, status })
+    }
+    if (S.app.proxyBroken) return done('The image proxy setting is not valid (Settings › Plugins › Gmail): no images are loaded.', true)
     const r = await loadPictures(v.rest, v.room)
     const got = new Set(r.assets.map((a) => a.id))
     v.rest = v.rest.filter((x) => !got.has(x.id))
@@ -987,118 +1091,50 @@ function start(ctx, io = {}) {
     let status = ''
     if (missed) status = `${missed} image${missed === 1 ? '' : 's'} could not be loaded${first ? ` (${cut(first.message, 120)})` : ' (too many or too big for one view)'}.`
     // Every picture failed: the bar stays (the person may try again, or see why).
-    const keepBar = !r.assets.length && missed > 0
-    await reviewerUpdate({ key, ...(r.assets.length ? { assets: r.assets } : {}), ...(keepBar ? {} : { hide: [REMOTE_BAR_PART] }), ...(status ? { status } : {}) })
-    if (!v.rest.length) S.views.delete(key)
+    done(status, !r.assets.length && missed > 0, r.assets)
+    if (!v.rest.length && win.remote === v) win.remote = null
   }
 
-  /** reviewer.update, logged on failure (the overlay may have closed while the pictures loaded). */
-  async function reviewerUpdate(u) {
+  /**
+   * The Original | Reader switch of the owner's copy: kept for the mail's sender (read, changed, written: another
+   * window may write between, and a lost click is harmless). A guest's switch stays in its own copy (S10).
+   */
+  async function keepView(win, view, from) {
+    if (!isOwner(from) || !V.VIEWS.includes(view) || !win.sender) return
+    const store = appStore()
+    if (!store) return
+    const before = V.cleanViews(await store.get(V.VIEWS_KEY))
+    const next = V.chooseView(before, win.sender, view)
+    if (next !== before) await store.set(V.VIEWS_KEY, next)
+  }
+
+  /**
+   * The "Linked issue KEY" chip of an app without parts: the owner's click only (it opens a window or a browser tab
+   * on the owner's screen), for the key this window found, never one the page names. The Jira plugin's openIssue
+   * (its own window, v2) when it has one; else, or with no Jira in the project, the issue's page in the browser of
+   * the clicking view.
+   */
+  async function openLinkedIssue(win, key, from) {
+    if (!isOwner(from) || !win.issue || key !== win.issue.key) return
+    if (jiraOn()) {
+      try {
+        await within(jira.openIssue(key), OPEN_ISSUE_WAIT_MS, 'the Jira plugin')
+        return
+      } catch (e) {
+        const msg = e && e.message ? e.message : String(e)
+        // A Jira plugin before 0.9.0 (service v1) has no openIssue: its page in the browser instead.
+        if (!/has no method "openIssue"/.test(msg)) return setNotice(`Could not open ${key}: ${msg}`, 'error')
+      }
+    }
+    await openFor(win.issue.url, from)
+  }
+
+  /** An http(s) address in the browser of the clicking view (the app's link ask there). */
+  async function openFor(url, from) {
     try {
-      await within(reviewer.update(u), FEATURES_WAIT_MS)
+      await ctx.openExternal(url, from && typeof from.view === 'string' && from.view ? { view: from.view } : undefined)
     } catch (e) {
-      ctx.log.info(`reviewer.update ${u.key}: ${e && e.message ? e.message : e}`)
-    }
-  }
-
-  function setNotice(text, kind = 'info') {
-    S.notice = { text: cut(oneLine(text), 600), kind }
-    postState()
-  }
-
-  /** Close an overlay handle that is not needed; a throw here must not mask the error of the `finally` it runs in. */
-  function closeQuietly(handle) {
-    try {
-      handle.close()
-    } catch {}
-  }
-
-  /**
-   * Open: the thread as clean HTML with its pictures in the reviewer, else as plain text in the
-   * reviewer (a reviewer whose annotate takes text only), else in our own page. The chain, each
-   * step taken once a call proved the one before is not there (as bronos.jira):
-   *   annotate({ html, assets, aside }) -> rejected (not "no method") -> annotate({ text })
-   *   -> "no method annotate" or no reviewer -> panels/thread.html with the same HTML.
-   * Jira mail: the issue goes beside the mail (annotate's `companion`) when the reviewer's features()
-   * says it can; a refused companion call is tried once more with the issue below the mail, as an
-   * older reviewer gets it, before text.
-   * With markReadOnOpen on (off by default) the opened thread (an alert row: the threads it shows) is
-   * marked read in Gmail once it is on screen, as Gmail does; not when the sign-in cannot write (the
-   * panel asks to sign in again instead).
-   * The reviewer's overlay is up before the thread is read (its prepare, where it has one): reading a
-   * thread with its pictures and its Jira issue takes seconds, with nothing on screen meanwhile
-   * (real-work feedback 8). The annotate below fills that overlay; a failed read turns it into the
-   * error page with Try again where the reviewer has `fail` (failView); whatever else happens (an
-   * older reviewer's failed read, our own reader page) closes it in the finally.
-   * `onStarted` (feed act) runs only once something is on screen: the prepared overlay, our reader
-   * page, or (neither: a reviewer without prepare, a prepare that failed or ran past its wait) the
-   * filled view at the end. Called earlier, a failed read reached only this panel's notice while
-   * the person clicked in Inbox, and Inbox ended the item's "back" mark for an open never seen.
-   */
-  async function openThread(id, onStarted) {
-    const shown = () => {
-      if (onStarted) onStarted()
-    }
-    const pre = await prepareView(id)
-    // Without the reviewer our own reader page is the overlay, so it is up before the thread is read
-    // (`ready: 'manual'`: its loader stays until the page has drawn the mail).
-    const early = pre || annotateOn() ? null : startReader(id, (viewKeyOf(id) || {}).title)
-    // Our page counts once main did not refuse it (a refused one fails the open in plainReader).
-    if (pre) shown()
-    else if (early) void early.refusal.then((e) => e || shown())
-    try {
-      await showThread(id, pre, early, shown)
-    } finally {
-      // A loader turned into the read's error page (failView) stays: it is the person's to close.
-      if (pre && !pre.failed) await cancelView(pre)
-      if (early && !early.used) closeQuietly(early.handle)
-    }
-  }
-
-  // Threads whose reviewer loader shows a failed read with Try again (failView): key -> row id.
-  const failedViews = new Map()
-
-  /**
-   * A read that failed after the reviewer's loader was up: the loader shows the error with Try again
-   * (the reviewer's `fail`, cc-cockpit 0.13.2) instead of closing. Cancelling it, as before, made a
-   * network outage flash the overlay open and shut with no reason on screen: the error reached only
-   * this panel's notice, which a click in Inbox never shows. The act contract stays: the loader was on
-   * screen, so the feed's act answered ok at prepare; nothing is marked read (seen() never ran).
-   * True when the reviewer took it; false (an older reviewer without 'fail', the person closed the
-   * loader meanwhile) leaves the cancel to openThread's finally, as before.
-   */
-  async function failView(pre, id, e) {
-    const msg = oneLine(e && e.message ? e.message : String(e))
-    const head = (e && (e.kind === 'network' || e.kind === 'timeout')) || /^cannot reach /i.test(msg) ? "Can't reach Gmail" : 'Could not load this mail'
-    try {
-      if (!(await reviewerFeatures()).includes('fail')) return false
-      // Try again only when its click can reach us (the event `action`).
-      const retry = typeof reviewer.on === 'function'
-      const r = await within(reviewer.fail({ key: pre.key, message: cut(`${head}: ${msg}`, 300), retry }), FEATURES_WAIT_MS)
-      if (!(r && r.failed)) return false
-      if (retry) failedViews.set(pre.key, id)
-      return true
-    } catch (err) {
-      ctx.log.warn(`reviewer.fail: ${err && err.message ? err.message : err}`)
-      return false
-    }
-  }
-
-  /**
-   * Try again on an error page of ours (the reviewer's event `action` { key, id: 'retry' }, our caller
-   * checked by onReviewerAction): the normal open again, so the reviewer takes the page back to its
-   * loader (prepare), and the mail or the error once more fills it.
-   */
-  async function retryOpen(key) {
-    const id = failedViews.get(key)
-    if (id === undefined) return
-    failedViews.delete(key)
-    try {
-      await openThread(id)
-    } catch (e) {
-      // As a panel click's open: the log and the notice, beside the error page the retry put up again.
-      ctx.log.warn(`retry open: ${e && e.message ? e.message : e}`)
-      setNotice(e && e.message ? e.message : String(e), 'error')
+      setNotice(`Could not open the browser (${e && e.message ? e.message : e}). The address: ${url}`, 'error')
     }
   }
 
@@ -1127,28 +1163,12 @@ function start(ctx, io = {}) {
   }
 
   /**
-   * Whether an overlay's opener may get our item buttons: we (the reader page) or the reviewer we hand
-   * the item to. `opener` is the app's record of who opened it (OverlayInfo), unlike `data`: another
-   * plugin opening an overlay that names one of our threads gets none of our item buttons.
+   * Whether an overlay's opener may get our item buttons: only we (the mail window; 0.7.0 hands no item to
+   * a reviewer any more). `opener` is the app's record of who opened it (OverlayInfo), unlike `data`:
+   * another plugin opening an overlay that names one of our threads gets none of our item buttons.
    */
   function trustedOpener(opener) {
-    if (opener === ctx.pluginId) return true
-    const reviewer = reviewerId()
-    return typeof reviewer === 'string' && reviewer !== '' && opener === reviewer
-  }
-
-  /**
-   * The plugin our `reviewer` calls reach right now, asked at button time (the project's pick can
-   * change while we run), or null when none does. An older app without ctx.services.provider: the
-   * bundled reviewer. A throw (not expected: `reviewer` is in our uses) trusts no reviewer.
-   */
-  function reviewerId() {
-    if (typeof ctx.services.provider !== 'function') return FALLBACK_REVIEWER_ID
-    try {
-      return ctx.services.provider('reviewer')
-    } catch {
-      return null
-    }
+    return opener === ctx.pluginId
   }
 
   /**
@@ -1183,8 +1203,8 @@ function start(ctx, io = {}) {
   }
 
   /**
-   * The reviewer key and title of a row before its thread is read, the ones loadThread and openThread's
-   * annotate give it (`gmail:<thread>`, `gmail:alert:<hash>`), or null.
+   * The window key and title of a row before its thread is read (`gmail:<thread>`, `gmail:alert:<hash>`, the
+   * key loadThread gives it too, and the window's notes key), or null.
    */
   function viewKeyOf(id) {
     const which = rowId(id)
@@ -1193,229 +1213,6 @@ function start(ctx, io = {}) {
     if (which.thread) return { key: `gmail:${which.thread}`, title: (row && row.facts && row.facts.subject) || '' }
     if (!row || row.kind !== 'alert') return null
     return { key: `gmail:alert:${sha(row.group.name, 16)}`, title: groupTitle(row.group) }
-  }
-
-  /**
-   * Opens the reviewer's overlay of a row now, with its loader: `{ key }` when it did, else null (no
-   * reviewer with annotate, or one without prepare, which rejects with "has no method": the overlay
-   * then comes with the annotate, as before).
-   */
-  async function prepareView(id) {
-    if (!annotateOn()) return null
-    const v = viewKeyOf(id)
-    if (!v) return null
-    try {
-      // The type goes with prepare: the reviewer fixes an overlay's type when it starts, so the
-      // annotate that fills a prepared overlay cannot add it later (an older reviewer ignores it).
-      const type = overlayType(id)
-      await within(reviewer.prepare({ key: v.key, title: cut(oneLine(v.title), 200) || '(no subject)', ...(type ? { type } : {}) }), FEATURES_WAIT_MS)
-      return { key: v.key }
-    } catch {
-      return null
-    }
-  }
-
-  /** Closes a prepared overlay no annotate filled; a no-op once one did. */
-  async function cancelView(pre) {
-    await within(reviewer.cancel({ key: pre.key }), FEATURES_WAIT_MS).catch((e) => ctx.log.warn(`reviewer.cancel: ${e && e.message ? e.message : e}`))
-  }
-
-  async function showThread(id, pre, early, shown = () => {}) {
-    let t
-    try {
-      t = await loadThread(id)
-    } catch (e) {
-      // The loader shows the failure (and openThread leaves it); the error still goes on to the
-      // panel's notice and the log, as before.
-      if (pre) pre.failed = await failView(pre, id, e)
-      throw e
-    }
-    // Marked read only once the mail is on screen (the same places shown() runs): marking it right
-    // after the read left a mail read in Gmail whose open was then refused, or whose loader the person
-    // closed (annotate's { opened: false }), so they never saw it (phase-1 review round 4).
-    const seen = () => {
-      shown()
-      if (cfg().markReadOnOpen && canWrite() && t.unreadThreads.length) {
-        void writeReadState(t.unreadThreads, false).then((r) => {
-          if (r.failed && r.failed.length && !r.scope && !S.stopped) setNotice(`Opened, but it could not be marked read in Gmail: ${r.failed[0].message}`, 'error')
-        })
-      }
-    }
-    // A loader the person closed while the mail was read: the reviewer shows nothing, so nothing is marked.
-    const opened = (r) => !(r && r.opened === false)
-    // Asked only when it can matter: an html annotate this run.
-    const features = annotateOn() && !S.htmlRejected ? await reviewerFeatures() : []
-    const beside = jiraOn() && !t.alert && features.includes('companion')
-    // The mail layout; its images bar gets buttons only when a click can come back and be answered.
-    const mode = {
-      mail: features.includes('mail'),
-      actions: features.includes('mail') && features.includes('actions') && features.includes('update'),
-      // The Original view: each message's own HTML and CSS beside the Reader rendering (0.6.0).
-      original: features.includes('mail') && features.includes('original'),
-    }
-    await loadSenders()
-    const jx = await jiraThread(t, { companion: beside }).catch((e) => {
-      ctx.log.warn(`jira: ${e && e.message ? e.message : e}`)
-      return null
-    })
-    let text = readableText({ subject: t.title, messages: t.messages, url: t.url, note: t.note, bodies: t.bodies })
-    const docs = {}
-    // A thread of several mails opens at its newest (last) one; a single mail at its top (reviewer
-    // `start`, app 0.9.4; an older reviewer ignores the field).
-    const startAt = Array.isArray(t.messages) && t.messages.length > 1 ? { start: 'end' } : {}
-    const view = async (aside = false, withCompanion = false, m = mode) => {
-      const k = `${aside}:${withCompanion}:${Boolean(m.mail)}:${Boolean(m.original)}`
-      return (docs[k] = docs[k] || (await threadView(t, aside, jx, withCompanion, m)))
-    }
-    // The mail layout as annotate's `kind` (an older reviewer has no 'mail' and gets the cards).
-    const kind = mode.mail ? { kind: 'mail' } : {}
-    // The originals and the view they open in: the person's last choice for the sender, else the
-    // setting. None (no HTML part, too large): no originals, and the reviewer shows Reader alone.
-    const sender = threadSender(t)
-    const originalsOf = async (v) => {
-      if (!mode.original || !v.originals || !v.originals.length) return {}
-      if (sender) rememberSender(t.key, sender)
-      return { originals: v.originals, view: V.viewFor(await loadViews(), sender, S.app.defaultView) }
-    }
-    // Kept before the annotate, not after: a click on Show images can come before annotate answers.
-    const remember = (v) => {
-      if (mode.actions) rememberView(t.key, v.remote)
-    }
-    const withJiraLine = async () => {
-      if (!jx) return text
-      const r = await jx.result
-      return `${J.jiraLine(jx.key, r.issue, r.url)}\n\n${text}`
-    }
-    if (annotateOn()) {
-      const pick = pickTab(await ctx.sessions.list().catch(() => []))
-      const type = overlayType(id)
-      // An older reviewer ignores `type`.
-      const base = { title: cut(oneLine(t.title), 200) || '(no subject)', ...(t.url ? { url: t.url } : {}), key: t.key, ...(pick.tabId ? { tabId: pick.tabId } : {}), ...(type ? { type } : {}) }
-      let htmlError = null
-      if (!S.htmlRejected && jx && beside) {
-        const v = await view(true, true)
-        if (v.companion) {
-          try {
-            // The mail's column header: "Mail" and "Open in Gmail ↗" (the issue's says Jira).
-            remember(v)
-            const r = await reviewer.annotate({ ...base, ...startAt, ...kind, label: 'Mail', urlLabel: 'Gmail', html: v.html, ...(await originalsOf(v)), ...(v.aside ? { aside: v.aside } : {}), ...(v.assets.length ? { assets: v.assets } : {}), companion: v.companion })
-            if (opened(r)) seen()
-            return
-          } catch (e) {
-            if (isMissingAnnotate(e)) noAnnotate()
-            else ctx.log.info(`reviewer refused the issue beside ${id} (${e && e.message ? e.message : e}); trying it below the mail`)
-          }
-        }
-      }
-      if (!S.htmlRejected && !S.annotateMissing) {
-        const v = await view(true)
-        try {
-          remember(v)
-          const r = await reviewer.annotate({ ...base, ...startAt, ...kind, html: v.html, ...(await originalsOf(v)), ...(v.aside ? { aside: v.aside } : {}), ...(v.assets.length ? { assets: v.assets } : {}) })
-          if (opened(r)) seen()
-          return
-        } catch (e) {
-          if (isMissingAnnotate(e)) noAnnotate()
-          else {
-            htmlError = e && e.message ? e.message : String(e)
-            ctx.log.info(`reviewer refused the html of ${id} (${htmlError}); trying text`)
-          }
-        }
-      }
-      if (!S.annotateMissing) {
-        try {
-          text = await withJiraLine()
-          const r = await reviewer.annotate({ ...base, text: cut(text, 400000) })
-          if (htmlError) {
-            S.htmlRejected = htmlError
-            ctx.log.info('reviewer.annotate takes text only: using text for this run')
-            postState()
-          }
-          if (opened(r)) seen()
-          return
-        } catch (e) {
-          if (!isMissingAnnotate(e)) return setNotice(`The reviewer could not open the mail: ${e.message}${htmlError && htmlError !== e.message ? ` (html: ${htmlError})` : ''}`, 'error')
-          noAnnotate()
-        }
-      }
-    }
-    // Our own page instead of the reviewer's: its loader goes first (it cannot show this page).
-    if (pre) await cancelView(pre)
-    // Our page has no mail layout: the cards, with the pictures that may load written as pictures.
-    await plainReader(id, t, await view(false, false, {}), early, shown, seen)
-  }
-
-  function noAnnotate() {
-    S.annotateMissing = true
-    ctx.log.info("reviewer has no annotate (or none is enabled): using the plugin's reader page")
-    postState()
-  }
-
-  /**
-   * Starts the reader page's overlay (before the thread is read when it can); null when start throws.
-   * `refusal` resolves null once the page is up (OVERLAY_SETTLE_MS without a rejection, or the person
-   * closed it), else main's refusal; `ended` turns true once the overlay ended.
-   */
-  function startReader(id, title) {
-    const type = overlayType(id)
-    try {
-      const handle = ctx.overlay.start({ kind: 'html', file: 'panels/thread.html', title: cut(oneLine(title || ''), 100) || 'Mail', size: 'large', ready: 'manual', ...(type ? { type } : {}) })
-      if (type && typeof handle.onDiscuss === 'function') handle.onDiscuss(() => overlayDiscuss(type.data.id))
-      const started = { handle, used: false, ended: false, refusal: overlayRefusal(handle) }
-      const end = () => (started.ended = true)
-      handle.result.then(end, end)
-      return started
-    } catch (e) {
-      setNotice(`Cannot open the reader: ${e.message}`, 'error')
-      return null
-    }
-  }
-
-  /**
-   * Without the reviewer's annotate: our own read-only page with Discuss, New session and ↗. It
-   * gets the same HTML in parts, then one message per image, so no message passes the page limit.
-   * A link click in the page comes back as `{ open }`.
-   */
-  async function plainReader(id, t, v, early, shown = () => {}, seen = shown) {
-    const started = early || startReader(id, t.title)
-    if (!started) return
-    started.used = true
-    // start() returns a handle even for an overlay main refuses; the refusal only rejects `result`.
-    const refused = await started.refusal
-    if (refused) return setNotice(`Cannot open the reader: ${refused.message}`, 'error')
-    // On screen now; the wait below lasts until the person closes the page (feed act answers here).
-    shown()
-    const handle = started.handle
-    const parts = []
-    for (let i = 0; i < v.html.length; i += PAGE_HTML_PART) parts.push(v.html.slice(i, i + PAGE_HTML_PART))
-    let posted = false
-    try {
-      handle.post({ type: 'doc', title: t.title, parts: parts.length, assets: v.assets.length })
-      parts.forEach((part, i) => handle.post({ type: 'html', i, part }))
-      for (const a of v.assets) handle.post({ type: 'asset', id: a.id, dataUrl: a.dataUrl })
-      posted = true
-    } catch (e) {
-      ctx.log.warn(`posting to the reader: ${e.message}`)
-    }
-    // Read only when the mail reached a page still open: a post after the person closed the loader
-    // is a silent no-op, so they never saw the mail.
-    if (posted && !started.ended) seen()
-    // The links the page may ask to open: the ones this host put into the document (sanitize.js
-    // kept only http(s) and mailto, normalised by URL as the page's a.href is). The guide's rule for
-    // ctx.openExternal: a URL the host chose, never one taken from the page as is, so a page that
-    // misbehaved still cannot send the browser anywhere the mail did not link to.
-    const links = new Set([...v.html.matchAll(/<a href="([^"]*)"/g)].map((x) => decode(x[1])).filter((u) => /^https?:\/\//i.test(u)))
-    handle.onMessage((m) => {
-      if (m && typeof m.open === 'string' && links.has(m.open)) void openUrl(m.open)
-    })
-    const res = await handle.result.catch((e) => {
-      setNotice(`The reader failed: ${e.message}`, 'error')
-      return null
-    })
-    const action = res && res.kind === 'value' && res.value && typeof res.value === 'object' ? res.value.action : null
-    if (action === 'discuss') await discuss(id)
-    else if (action === 'newSession') await newSession(id)
-    else if (action === 'browser') await openBrowser(id)
   }
 
   async function threadPrompt(id) {
@@ -1449,12 +1246,17 @@ function start(ctx, io = {}) {
     setNotice(`Opened a new Claude tab about ${labelOf(id)}.`)
   }
 
-  async function openBrowser(id) {
+  /** The Gmail link of a row (a thread, or an alert group's search), or null. */
+  function threadLink(id) {
     const which = rowId(id)
     const account = (S.cache && S.cache.account) || ''
-    let url = null
-    if (which && which.thread) url = gmailUrl(account, which.thread)
-    else if (which && which.alert) url = alertUrl(account, cfg().alertSenders, which.alert)
+    if (which && which.thread) return gmailUrl(account, which.thread)
+    if (which && which.alert) return alertUrl(account, cfg().alertSenders, which.alert)
+    return null
+  }
+
+  async function openBrowser(id) {
+    const url = threadLink(id)
     if (!url) return setNotice('No Gmail link for that row (the account is not known yet).', 'error')
     return openUrl(url)
   }
@@ -1653,7 +1455,6 @@ function start(ctx, io = {}) {
       error: S.error,
       laneErrors: S.laneErrors,
       triage: { on: tOn, error: tOn ? S.triageError : null },
-      annotate: annotateOn(),
       // Mark read / unread: `prompt` = this sign-in only reads, ask to sign in again (until Not now).
       write: a && a.signedIn ? { allowed: !a.needsWriteScope, prompt: Boolean(a.needsWriteScope) && !S.scopePromptHidden, markReadOnOpen: cfg().markReadOnOpen } : null,
       notice: S.notice,
@@ -1903,18 +1704,14 @@ function start(ctx, io = {}) {
   })
 
   /**
-   * `act(id, 'open')` of the feed: resolves once the open has started (the reviewer's overlay
-   * prepared, or our own reader page up), not when it is over; with neither (a reviewer without
-   * prepare, or a prepare that failed) once the mail is shown, so a failed read is still the act's
-   * refusal. The rest (reading the mail, the
-   * annotate, and without the reviewer the wait for our reader page to close) runs on: Inbox gives
-   * every act 10 s, and an open that waited for all that was reported as failed while it was on
+   * `act(id, 'open')` of the feed: resolves once the open has started (the mail window up: main did
+   * not refuse it), not when it is over. The rest (reading the mail and its pictures) runs on: Inbox
+   * gives every act 10 s, and an open that waited for all that was reported as failed while it was on
    * screen (design-next §3.4: "a source answering act(id, 'open') by opening first"). A failure
-   * after the start goes to this panel's notice; one before it is the act's refusal.
-   * An open that ends without anything shown (the reviewer refused the mail, the app refused our
-   * reader page: paths that set the panel's notice and return) is a refusal too, with that notice's
-   * text: resolving there answered ok for nothing on screen, and Inbox ended the item's "back" mark
-   * (phase-1 review round 3). One guard here, not one per early return.
+   * after the start is the window's error page and this panel's notice; one before it (the app
+   * refused the window) is the act's refusal. An open that ends without anything shown and without
+   * throwing is a refusal too, with the panel notice's text: resolving there answered ok for nothing
+   * on screen, and Inbox ended the item's "back" mark (phase-1 review round 3).
    */
   function openStarted(open) {
     return new Promise((resolve, reject) => {
@@ -1990,17 +1787,13 @@ function start(ctx, io = {}) {
       backoffMinutes: S.backoffMinutes,
       counts: S.cache && S.cache.lists && signedIn() ? S.view.lanes.map((l) => ({ id: l.id, title: l.title, total: l.rows.length, unread: l.rows.filter((r) => r.unread).length })) : null,
       triage: triageOn() ? (S.triageError ? `error: ${S.triageError}` : 'on (bronos.jev-triage)') : 'off: install and enable Jev triage (bronos.jev-triage) to sort the lanes',
-      annotate: annotateOn()
-        ? S.htmlRejected
-          ? `reviewer.annotate, text only (its html mode was refused: ${S.htmlRejected})`
-          : 'reviewer.annotate (the thread as clean HTML with its pictures, notes on it)'
-        : "the plugin's reader page (no reviewer with annotate in this project)",
+      window: typeof ctx.notes === 'function' ? 'the mail window: Reader | Original, notes, Ask and Discuss in every view' : 'the mail window, without notes and Ask (they need cc-cockpit 0.28.0)',
       write: a.signedIn
         ? a.needsWriteScope
           ? 'off: this sign-in only reads (from before version 0.3.0, or the Gmail box was unticked). Sign in again to allow marking mail read: ccc gmail login'
           : `mark read / unread on; opening a thread from the panel ${cfg().markReadOnOpen ? 'marks it read' : 'leaves it unread (markReadOnOpen off)'}`
         : null,
-      jira: jiraOn() ? 'on (bronos.jira): Jira mail gets hints, and the issue shows beside the mail (below it with a reviewer older than cc-cockpit 0.9.3)' : 'off: enable the Jira plugin (bronos.jira) in this project for Jira mail hints and the issue beside the mail',
+      jira: jiraOn() ? 'on (bronos.jira): Jira mail gets hints, and its window names the issue (the Jira plugin shows it beside the mail; a Linked issue chip on an app without parts)' : 'off: enable the Jira plugin (bronos.jira) in this project for Jira mail hints and the issue beside the mail',
       error: S.error,
       laneErrors: S.laneErrors,
       threadErrors: S.stats ? S.stats.threadErrors : [],
@@ -2061,6 +1854,8 @@ function start(ctx, io = {}) {
       if (headerTimer) (io.clearInterval || clearInterval)(headerTimer)
       if (firstPoll) (io.clearTimeout || clearTimeout)(firstPoll)
       if (stopSchedule) stopSchedule()
+      // The app closes our overlays with the plugin; their page helpers go now (no late post to a stopped host).
+      for (const w of [...windows.values()]) endWindow(w)
       return Promise.all([cacheFile.flush().catch(() => {}), images ? images.cache.flush() : null])
     },
   }

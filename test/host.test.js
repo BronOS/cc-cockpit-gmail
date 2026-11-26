@@ -1,6 +1,6 @@
 'use strict'
 // The host end to end with a fake ctx, a fake Google sign-in and a fake Gmail: setup, sign-in,
-// polling, triage, the panel actions, the reviewer and its fallbacks, the CLI, and the rule that
+// polling, triage, the panel actions, the mail window, the CLI, and the rule that
 // no token or secret ever reaches a panel message, a log line or the CLI output.
 const test = require('node:test')
 const assert = require('node:assert/strict')
@@ -8,7 +8,7 @@ const fs = require('node:fs')
 const path = require('node:path')
 const host = require('../dist/host')
 const { refreshKey } = require('../dist/lib/auth')
-const { fakeGmail, fakeOAuth, fakeCtx, fakeTriage, tokens, fixture, picture, tmpDir, API, ME, NOW, T, CLIENT_ID, CLIENT_SECRET, SETTINGS_CLIENT } = require('./fakes')
+const { fakeGmail, fakeOAuth, fakeCtx, fakeTriage, kitView, tokens, fixture, picture, tmpDir, API, ME, NOW, T, CLIENT_ID, CLIENT_SECRET, SETTINGS_CLIENT, OWNER, WRITER, READER } = require('./fakes')
 
 const CLIENT_FILE = JSON.stringify(fixture('client_secret.json'))
 
@@ -20,9 +20,10 @@ function boot(opts = {}) {
     project: opts.project === undefined ? { alertSenders: ['alerts@example.com'] } : opts.project,
     oauth,
     triage: opts.triage === undefined ? fakeTriage() : opts.triage,
-    reviewer: opts.reviewer,
     sessions: opts.sessions,
-    overlayAnswer: opts.overlayAnswer,
+    oldApp: opts.oldApp,
+    noPerView: opts.noPerView,
+    overlayRefuse: opts.overlayRefuse,
     storage: opts.storage,
     secrets: opts.secrets,
     dataDir: opts.dataDir,
@@ -30,7 +31,7 @@ function boot(opts = {}) {
     buttons: !opts.noButtons,
   })
   let clock = NOW
-  const h = host._start(ctx, { setInterval: () => 0, clearInterval: () => {}, fetch: gmail.fetch, now: () => clock, setTimeout: () => 0, clearTimeout: () => {}, cliWaitMs: 3000, imageWaitMs: opts.imageWaitMs })
+  const h = host._start(ctx, { setInterval: () => 0, clearInterval: () => {}, fetch: gmail.fetch, now: () => clock, setTimeout: () => 0, clearTimeout: () => {}, cliWaitMs: 3000, imageWaitMs: opts.imageWaitMs, overlaySettleMs: 10 })
   return { gmail, oauth, ctx, h, reg, tick: (ms) => (clock += ms) }
 }
 
@@ -52,6 +53,16 @@ async function until(fn, ms = 2000) {
     if (Date.now() > end) throw new Error('timed out waiting')
     await new Promise((r) => setTimeout(r, 5))
   }
+}
+
+/** Open a row's window from the panel, connect the copies, and wait until each has the mail (or the error page). */
+async function openWindow(ctx, id, ...copies) {
+  const n = ctx.overlays.length
+  await ctx.sendPanel({ type: 'open', id })
+  const o = ctx.overlays[n]
+  for (const c of copies) o.connect(c)
+  for (const c of copies) await until(() => ['ready', 'failed'].includes(kitView(o, c.copy).phase))
+  return o
 }
 
 const lane = (st, id) => st.lanes.find((l) => l.id === id)
@@ -470,28 +481,46 @@ test('the verdict chooser stores an override and the row shows it; Undo clears i
   await h.stop()
 })
 
-test('Open with the html reviewer: clean HTML, the inline logo as an asset, the details aside, the active tab', async () => {
-  const calls = []
-  const reviewer = { annotate: async (spec) => (calls.push(spec), { opened: true }) }
-  const { ctx, h, gmail } = await signedIn({ project: { alertSenders: ['alerts@example.com'], markReadOnOpen: false }, reviewer, sessions: [tab('t1', 'waiting'), tab('t2', 'working', { active: true })], gmail: { attachments: { '18f0a1b2c3d4e503': picture('png', 300) } } })
-  await ctx.sendPanel({ type: 'open', id: T.t1 })
-  assert.equal(calls.length, 1)
-  const c = calls[0]
-  assert.equal(c.title, 'Q4 budget')
-  assert.equal(c.key, `gmail:${T.t1}`)
-  assert.equal(c.tabId, 't2')
-  assert.equal(c.url, `https://mail.google.com/mail/?authuser=me%40example.com#all/${T.t1}`)
-  assert.equal(c.assets.length, 1)
-  assert.match(c.assets[0].dataUrl, /^data:image\/png;base64,/)
-  assert.ok(c.html.includes(`<img data-asset="${c.assets[0].id}" alt="Acme logo"`))
-  assert.ok(!/script|onclick|javascript:|track\.example|style=/i.test(c.html))
-  assert.match(c.html, /<details><summary>Quoted text<\/summary>/)
-  assert.match(c.html, /<a href="https:\/\/acme\.com\/deck">the deck<\/a>/)
-  assert.match(c.html, /Q4\.pdf · 178 KB/)
-  assert.match(c.aside, /<dl class="facts">/)
-  assert.match(c.aside, /Finance/, 'a user label by its name')
-  assert.match(c.aside, /Open in Gmail/)
-  assert.match(c.aside, /3 \(1 unread\)/)
+test('Open: the mail window, a perView overlay asked for before the thread is read, then filled for each copy', async () => {
+  const { ctx, h, gmail } = await signedIn({ project: { alertSenders: ['alerts@example.com'], markReadOnOpen: false }, gmail: { attachments: { '18f0a1b2c3d4e503': picture('png', 300) } } })
+  const reads = () => gmail.calls.filter((x) => /\/threads\//.test(x.path)).length
+  const before = reads()
+  const start = ctx.overlay.start
+  let readsAtStart = -1
+  ctx.overlay.start = (spec) => ((readsAtStart = reads() - before), start(spec))
+  const o = await openWindow(ctx, T.t1, OWNER)
+  assert.equal(readsAtStart, 0, 'the window was asked for before the thread was read')
+  assert.equal(o.spec.kind, 'html')
+  assert.equal(o.spec.file, 'panels/thread.html')
+  assert.equal(o.spec.size, 'large')
+  // The row's subject (its newest mail's): the thread is not read yet when the window starts.
+  assert.equal(o.spec.title, 'Re: Q4 budget')
+  assert.deepEqual(o.spec.notes, { key: `gmail:${T.t1}` })
+  assert.deepEqual(o.spec.buttons, [{ id: 'browser', label: 'Open in Gmail ↗' }])
+  assert.deepEqual(o.spec.type, { name: 'inbox-item', data: { source: 'bronos.gmail', id: T.t1 } })
+  const v = kitView(o, 'c-owner')
+  assert.equal(v.init.access, 'owner')
+  const s = v.state
+  assert.equal(s.key, `gmail:${T.t1}`)
+  assert.equal(s.title, 'Q4 budget')
+  assert.equal(s.assets.length, 1)
+  assert.match(s.assets[0].dataUrl, /^data:image\/png;base64,/)
+  assert.ok(s.html.includes(`<img data-asset="${s.assets[0].id}" alt="Acme logo"`))
+  assert.ok(!/<script|onclick|javascript:|track\.example/i.test(s.html))
+  assert.match(s.html, /<details><summary>Quoted text<\/summary>/)
+  assert.match(s.html, /<a href="https:\/\/acme\.com\/deck">the deck<\/a>/)
+  assert.match(s.html, /Q4\.pdf · 178 KB/)
+  assert.match(s.aside, /<dl class="facts">/)
+  assert.match(s.aside, /Finance/, 'a user label by its name')
+  assert.match(s.aside, /Open in Gmail/)
+  assert.match(s.aside, /3 \(1 unread\)/)
+  assert.equal(s.start, 'end', 'a thread of several mails opens at its newest')
+  assert.equal(s.chip, null)
+  // Open in Gmail (the toolbar button): the thread's link, in the clicking view's browser.
+  o.click('browser', OWNER)
+  await until(() => ctx.external.length === 1)
+  assert.equal(ctx.external[0], `https://mail.google.com/mail/?authuser=me%40example.com#all/${T.t1}`)
+  assert.deepEqual(ctx.externalOpts[0], { view: 'desktop' })
   // markReadOnOpen off: opening changes nothing in Gmail.
   await h.writesIdle()
   assert.ok(gmail.calls.every((x) => x.method === 'GET' && !/modify|batchModify|trash|send/.test(x.path)))
@@ -499,118 +528,106 @@ test('Open with the html reviewer: clean HTML, the inline logo as an asset, the 
   await h.stop()
 })
 
-test('Open an alert group: its newest threads in one document, a search link in Gmail', async () => {
-  const calls = []
-  const { ctx, h } = await signedIn({ reviewer: { annotate: async (s) => (calls.push(s), { opened: true }) } })
-  await ctx.sendPanel({ type: 'open', id: 'alert:HighCPU' })
-  const c = calls[0]
-  assert.match(c.title, /^HighCPU: node1/)
-  assert.match(c.key, /^gmail:alert:[a-f0-9]{16}$/)
-  assert.match(c.url, /#search\/from%3Aalerts%40example\.com%20subject%3A%22HighCPU%22$/)
-  assert.match(c.html, /2 threads of this alert/)
-  assert.equal((c.html.match(/class="card( new)?"><div class="card-header">/g) || []).length, 3)
+test('Open an alert group: its newest threads in one window, a search link in Gmail', async () => {
+  const { ctx, h } = await signedIn()
+  const o = await openWindow(ctx, 'alert:HighCPU', OWNER)
+  assert.match(o.spec.title, /^HighCPU: node1/)
+  assert.match(o.spec.notes.key, /^gmail:alert:[a-f0-9]{16}$/)
+  const s = kitView(o, 'c-owner').state
+  assert.equal(s.key, o.spec.notes.key)
+  assert.match(s.html, /2 threads of this alert/)
+  o.click('browser', OWNER)
+  await until(() => ctx.external.length === 1)
+  assert.match(ctx.external[0], /#search\/from%3Aalerts%40example\.com%20subject%3A%22HighCPU%22$/)
   await h.stop()
 })
 
-test('a reviewer that refuses html: text this time and for the rest of the run', async () => {
-  const calls = []
-  const reviewer = {
-    annotate: async (spec) => {
-      calls.push(spec)
-      if (spec.html) throw new Error('reviewer: give exactly one of text and html')
-      return { opened: true }
-    },
-  }
-  const { ctx, h } = await signedIn({ reviewer })
+test('the window: a link opens only when it is in the mail, in the clicking view; a second open focuses it', async () => {
+  const { ctx, h } = await signedIn()
+  const o = await openWindow(ctx, T.t1, OWNER, READER)
+  for (const url of ['https://acme.com/deck', 'file:///etc/passwd', 'https://evil.example/not-in-the-mail', 'javascript:alert(1)']) o.send({ type: 'cc-kit.link', url }, OWNER)
+  o.send({ type: 'cc-kit.link', url: 'https://acme.com/deck' }, READER)
+  await until(() => ctx.external.length === 2)
+  await new Promise((r) => setTimeout(r, 10))
+  assert.deepEqual(ctx.external, ['https://acme.com/deck', 'https://acme.com/deck'])
+  assert.deepEqual(ctx.externalOpts, [{ view: 'desktop' }, { view: 'web:2' }])
+  // The same row again: its window comes to the front, no second overlay.
   await ctx.sendPanel({ type: 'open', id: T.t1 })
-  assert.equal(calls.length, 2)
-  assert.match(calls[1].text, /^Q4 budget\nGmail: https:\/\/mail\.google\.com/)
-  assert.match(calls[1].text, /\[unread\] From: Ann Smith <ann@acme\.com>/)
-  await ctx.sendPanel({ type: 'open', id: T.t2 })
-  assert.equal(calls.length, 3)
-  assert.ok(calls[2].text)
-  assert.match((await ctx.runCli(['status'])).stdout, /text only/)
+  assert.equal(ctx.overlays.length, 1)
+  assert.equal(o.focused, 1)
+  // Closed (Esc): the next open starts a new window.
+  o.close()
+  await new Promise((r) => setTimeout(r, 0))
+  await ctx.sendPanel({ type: 'open', id: T.t1 })
+  assert.equal(ctx.overlays.length, 2)
   await h.stop()
 })
 
-// Real-work feedback 8: the overlay came only after the thread (and its pictures) were read.
-test('Open with a reviewer that has prepare: the overlay is up before the thread is read, then filled', async () => {
-  const order = []
-  const reviewer = {
-    prepare: async (spec) => (order.push(['prepare', spec]), { opened: true }),
-    cancel: async (spec) => (order.push(['cancel', spec]), { closed: false }),
-    annotate: async (spec) => (order.push(['annotate', spec.key]), { opened: true }),
-  }
-  const { ctx, h, gmail } = await signedIn({ reviewer })
-  const reads = () => gmail.calls.filter((x) => /\/threads\//.test(x.path)).length
-  const before = reads()
-  const realPrepare = reviewer.prepare
-  reviewer.prepare = async (spec) => {
-    // Nothing of the thread was read yet when the overlay was asked for.
-    order.push(['reads at prepare', reads() - before])
-    return realPrepare(spec)
-  }
-  await ctx.sendPanel({ type: 'open', id: T.t1 })
-  assert.deepEqual(order[0], ['reads at prepare', 0])
-  // The row's subject (its newest mail's): the thread is not read yet.
-  // The inbox-item type goes with prepare: the reviewer fixes it when the overlay starts.
-  assert.deepEqual(order[1], ['prepare', { key: `gmail:${T.t1}`, title: 'Re: Q4 budget', type: { name: 'inbox-item', data: { source: 'bronos.gmail', id: T.t1 } } }])
-  assert.ok(reads() > before, 'the open read the thread, after prepare')
-  assert.deepEqual(order[2], ['annotate', `gmail:${T.t1}`])
-  // The finally's cancel (a no-op once filled).
-  assert.deepEqual(order[3], ['cancel', { key: `gmail:${T.t1}` }])
-  // An alert group: the same key annotate gets.
-  order.length = 0
-  await ctx.sendPanel({ type: 'open', id: 'alert:HighCPU' })
-  const prepared = order.find((x) => x[0] === 'prepare')[1]
-  assert.match(prepared.key, /^gmail:alert:[a-f0-9]{16}$/)
-  assert.match(prepared.title, /^HighCPU: node1/)
-  assert.deepEqual(prepared.type, { name: 'inbox-item', data: { source: 'bronos.gmail', id: 'alert:HighCPU' } }, 'an alert group is a feed item (alertGroupsInInbox, on by default)')
-  assert.equal(order.find((x) => x[0] === 'annotate')[1], prepared.key)
+test('Discuss and Ask on the window: the mail as text; Ask refused for a read guest and a copy with no access', async () => {
+  const { ctx, h } = await signedIn()
+  const o = await openWindow(ctx, T.t1, OWNER)
+  assert.match(o.discuss(OWNER).text, /^About the mail "Q4 budget" from Ann Smith/)
+  assert.match(o.ask(OWNER).text, /Q4 budget/)
+  assert.match(o.ask(WRITER).text, /Q4 budget/)
+  assert.equal(o.ask(READER), null)
+  assert.equal(o.ask(undefined), null)
+  assert.equal(o.ask({ view: 'web:9', copy: 'x' }), null)
   await h.stop()
 })
 
-test('Open with prepare: an open that fails cancels the loading overlay; a reviewer without prepare still opens', async () => {
-  const calls = []
-  const reviewer = {
-    prepare: async (spec) => (calls.push(['prepare', spec.key]), { opened: true }),
-    cancel: async (spec) => (calls.push(['cancel', spec.key]), { closed: true }),
-    annotate: async () => {
-      throw new Error('reviewer: the review overlay did not open: overlay: at most 3 open')
-    },
-  }
-  const { ctx, h } = await signedIn({ reviewer })
-  await ctx.sendPanel({ type: 'open', id: T.t1 })
-  assert.deepEqual(calls, [['prepare', `gmail:${T.t1}`], ['cancel', `gmail:${T.t1}`]])
-  assert.match(ctx.lastState().notice.text, /could not open the mail/)
+test('a read that fails: the window\'s error page with Try again (the owner\'s); Try again fills it', async () => {
+  const fail = { [`thread:${T.t1}`]: 500 }
+  const { ctx, h } = await signedIn({ gmail: { fail } })
+  const o = await openWindow(ctx, T.t1, OWNER, READER)
+  const owner = kitView(o, 'c-owner')
+  assert.equal(owner.phase, 'failed')
+  assert.match(owner.failed.message, /^Could not load this mail: /)
+  assert.equal(owner.failed.retry, true)
+  assert.equal(kitView(o, 'c-read').failed.message, 'This mail could not be loaded.', 'a guest gets no host detail')
+  assert.match(ctx.lastState().notice.text, /Could not open the mail/)
+  delete fail[`thread:${T.t1}`]
+  o.send({ type: 'cc-kit.retry' }, READER)
+  await new Promise((r) => setTimeout(r, 20))
+  assert.equal(kitView(o, 'c-owner').phase, 'failed', 'a guest\'s Try again is not run')
+  o.send({ type: 'cc-kit.retry' }, OWNER)
+  await until(() => kitView(o, 'c-owner').phase === 'ready')
+  assert.equal(kitView(o, 'c-owner').state.title, 'Q4 budget')
   await h.stop()
-  // An older reviewer (no prepare, no cancel): annotate alone, as before.
-  const old = []
-  const b = await signedIn({ reviewer: { annotate: async (s) => (old.push(s.key), { opened: true }) } })
+})
+
+test('on an old app the page opens and Discuss works', async () => {
+  // 0.27.0 (copies, but no notes, Ask or announcements): the window opens for each copy and Discuss answers.
+  const a = await signedIn({ oldApp: true })
+  const o = await openWindow(a.ctx, T.t1, OWNER)
+  assert.equal(kitView(o, 'c-owner').state.title, 'Q4 budget')
+  assert.equal(o.ask, undefined, 'no onAsk on that handle, nothing registered')
+  assert.match(o.discuss(OWNER).text, /^About the mail "Q4 budget" from Ann Smith/)
+  assert.match((await a.ctx.runCli(['status'])).stdout, /without notes and Ask \(they need cc-cockpit 0\.28\.0\)/)
+  await a.h.stop()
+  // An app before overlays in every view (no onConnect, no `from`): the kit's holder mode, one page with read
+  // access (fail closed). It is greeted when it says hello, gets the mail, and Discuss works.
+  const b = await signedIn({ noPerView: true })
   await b.ctx.sendPanel({ type: 'open', id: T.t1 })
-  assert.deepEqual(old, [`gmail:${T.t1}`])
+  const h = b.ctx.overlays[0]
+  h.send({ type: 'cc-kit.hello' })
+  await until(() => kitView(h, undefined).phase === 'ready')
+  const v = kitView(h, undefined)
+  assert.equal(v.init.access, 'read')
+  assert.equal(v.state.title, 'Q4 budget')
+  assert.match(h.discuss().text, /^About the mail "Q4 budget" from Ann Smith/)
+  // Read access: no chip action, no Show images, no Always show, the switch not kept; a click is refused.
+  assert.equal(v.state.keepView, false)
+  h.send({ type: 'view', view: 'reader' })
+  await new Promise((r) => setTimeout(r, 20))
+  assert.equal(await b.ctx.appStorage.get('viewBySender'), undefined)
   await b.h.stop()
 })
 
-test('no annotate (an older reviewer) or no reviewer: the plugin\'s reader page, in parts', async () => {
-  const { ctx, h } = await signedIn({ reviewer: { open: async () => ({}) }, overlayAnswer: { kind: 'value', value: { action: 'newSession' } } })
+test('the app refusing the window: the open is refused with its reason, the thread is read once at most', async () => {
+  const { ctx, h } = await signedIn({ overlayRefuse: 'overlay: at most 3 open' })
   await ctx.sendPanel({ type: 'open', id: T.t1 })
+  assert.match(ctx.lastState().notice.text, /at most 3 open/)
   assert.equal(ctx.overlays.length, 1)
-  const o = ctx.overlays[0]
-  assert.equal(o.spec.file, 'panels/thread.html')
-  assert.equal(o.posts[0].type, 'doc')
-  assert.ok(o.posts.some((p) => p.type === 'html' && p.part.includes('Q4 budget')))
-  // The page's answer: a new session about the mail.
-  assert.equal(ctx.opened.length, 1)
-  assert.match(ctx.opened[0].prompt, /^About the mail "Q4 budget" from Ann Smith/)
-  assert.equal(ctx.opened[0].focus, true, 'the new tab is shown')
-  // A link click in the page is opened by the app, and only a link the host put into the page.
-  o.send({ open: 'https://acme.com/deck' })
-  o.send({ open: 'file:///etc/passwd' })
-  o.send({ open: 'https://evil.example/not-in-the-mail' })
-  o.send({ open: 'javascript:alert(1)' })
-  await new Promise((r) => setTimeout(r, 10))
-  assert.deepEqual(ctx.external, ['https://acme.com/deck'])
   await h.stop()
 })
 
@@ -746,36 +763,21 @@ test('Gmail gave no read access (403 insufficient scope): the poll says to sign 
   await b.h.stop()
 })
 
-test('thread overlays: the reader page starts at once with the inbox-item type and ready manual, before the thread is read', async () => {
-  const { ctx, h, gmail } = await signedIn()
-  const reads = () => gmail.calls.filter((x) => /\/threads\//.test(x.path)).length
-  const before = reads()
-  const start = ctx.overlay.start
-  let readsAtStart = -1
-  ctx.overlay.start = (spec) => ((readsAtStart = reads() - before), start(spec))
-  await ctx.sendPanel({ type: 'open', id: T.t1 })
-  assert.equal(readsAtStart, 0, 'the overlay was asked for before the thread was read')
-  const o = ctx.overlays[0]
-  assert.equal(o.spec.ready, 'manual')
-  assert.deepEqual(o.spec.type, { name: 'inbox-item', data: { source: 'bronos.gmail', id: T.t1 } })
-  assert.ok(o.posts.some((p) => p.type === 'doc'))
-  assert.match(o.discuss().text, /^Subject: Re: Q4 budget\nFrom: Ann Smith/)
-  await h.stop()
-})
-
-test('thread overlays: the reviewer gets the type in annotate; an alert row has the group\'s, none with alert groups off', async () => {
-  const calls = []
-  const { ctx, h } = await signedIn({ reviewer: { annotate: async (s) => (calls.push(s), { opened: true }) } })
-  await ctx.sendPanel({ type: 'open', id: T.t1 })
-  assert.deepEqual(calls[0].type, { name: 'inbox-item', data: { source: 'bronos.gmail', id: T.t1 } })
-  await ctx.sendPanel({ type: 'open', id: 'alert:HighCPU' })
-  assert.deepEqual(calls[1].type, { name: 'inbox-item', data: { source: 'bronos.gmail', id: 'alert:HighCPU' } })
+test('thread overlays: the window has the inbox-item type; an alert row has the group\'s, none with alert groups off', async () => {
+  const { ctx, h } = await signedIn()
+  const o1 = await openWindow(ctx, T.t1, OWNER)
+  assert.deepEqual(o1.spec.type, { name: 'inbox-item', data: { source: 'bronos.gmail', id: T.t1 } })
+  assert.match(o1.discuss(OWNER).text, /^About the mail "Q4 budget"/)
+  const o2 = await openWindow(ctx, 'alert:HighCPU', OWNER)
+  assert.deepEqual(o2.spec.type, { name: 'inbox-item', data: { source: 'bronos.gmail', id: 'alert:HighCPU' } })
   // The group's overlay gets its item buttons (Mark read: all its threads) like a thread's.
-  const buttons = await ctx.buttonProviders[0].provider({ type: calls[1].type, title: 't', opener: 'bronos.gmail' })
+  const buttons = await ctx.buttonProviders[0].provider({ type: o2.spec.type, title: 't', opener: 'bronos.gmail' })
   assert.deepEqual(buttons.map((b) => b.id), ['markRead'])
+  o2.close()
+  await new Promise((r) => setTimeout(r, 0))
   await ctx.changeSettings({ alertSenders: ['alerts@example.com'], alertGroupsInInbox: false })
-  await ctx.sendPanel({ type: 'open', id: 'alert:HighCPU' })
-  assert.equal(calls[calls.length - 1].type, undefined, 'off: an alert row shows several threads and is no feed item')
+  const o3 = await openWindow(ctx, 'alert:HighCPU', OWNER)
+  assert.equal(o3.spec.type, undefined, 'off: an alert row shows several threads and is no feed item')
   await h.stop()
 })
 
@@ -800,64 +802,27 @@ test('overlay buttons: only for our own items, labels follow state, run = act', 
   await h.stop()
 })
 
-test('overlay buttons: only on overlays we or the reviewer opened, whatever the data names', async () => {
+test('overlay buttons: only on overlays we opened, whatever the data names', async () => {
   const { ctx, h } = await signedIn()
   const provider = ctx.buttonProviders[0].provider
-  // `opener` is the app's record of who opened the overlay: another plugin naming our item, a type
-  // data claiming to be ours, the CLI or core get no buttons that act on it.
+  // `opener` is the app's record of who opened the overlay: another plugin naming our item (a reviewer too, picked
+  // or not: 0.7.0 hands no item to one), a type data claiming to be ours, the CLI or core get no buttons.
   const by = (opener) => ({ type: { name: 'inbox-item', data: { source: 'bronos.gmail', id: T.t1, opener: 'bronos.gmail' } }, title: 't', opener })
-  for (const foreign of ['evil.plugin', 'bronos.inbox', 'cli', 'core', '', undefined]) {
+  for (const foreign of ['evil.plugin', 'bronos.inbox', 'cockpit.reviewer', 'cli', 'core', '', undefined]) {
     assert.deepEqual(await provider(by(foreign)), [], `opener ${foreign}`)
   }
-  assert.deepEqual(await provider({ type: by('x').type, title: 't' }), [])
-  // Our own reader page and the reviewer we hand the item to (the project's pick) do.
-  assert.equal((await provider(by('bronos.gmail'))).length, 1)
   ctx.services.provider = (name) => (name === 'reviewer' ? 'cockpit.reviewer' : null)
-  assert.equal((await provider(by('cockpit.reviewer'))).length, 1)
-  await h.stop()
-})
-
-test('overlay buttons: the reviewer the project picked, asked at button time; the bundled one only when picked', async () => {
-  const { ctx, h } = await signedIn()
-  const provider = ctx.buttonProviders[0].provider
-  const by = (opener) => ({ type: { name: 'inbox-item', data: { source: 'bronos.gmail', id: T.t1, opener: 'bronos.gmail' } }, title: 't', opener })
-  let picked = 'other.reviewer'
-  const asked = []
-  ctx.services.provider = (name) => (asked.push(name), name === 'reviewer' ? picked : null)
-  // A replacement reviewer the project picked gets the buttons; the bundled one, not picked, does not.
-  assert.equal((await provider(by('other.reviewer'))).length, 1)
   assert.deepEqual(await provider(by('cockpit.reviewer')), [])
-  assert.ok(asked.includes('reviewer'))
-  // The pick changes while we run: the next overlay follows it.
-  picked = 'cockpit.reviewer'
-  assert.equal((await provider(by('cockpit.reviewer'))).length, 1)
-  assert.deepEqual(await provider(by('other.reviewer')), [])
-  // No reviewer reachable, or the app refusing the name: no reviewer is trusted, our own page still is.
-  picked = null
-  assert.deepEqual(await provider(by('cockpit.reviewer')), [])
-  ctx.services.provider = () => {
-    throw new Error('plugin bronos.gmail does not declare service "reviewer" in services.uses')
-  }
-  assert.deepEqual(await provider(by('cockpit.reviewer')), [])
-  assert.equal((await provider(by('bronos.gmail'))).length, 1)
-  await h.stop()
-})
-
-test('overlay buttons: an older app without ctx.services.provider trusts the bundled reviewer only', async () => {
-  const { ctx, h } = await signedIn()
-  const provider = ctx.buttonProviders[0].provider
-  const by = (opener) => ({ type: { name: 'inbox-item', data: { source: 'bronos.gmail', id: T.t1, opener: 'bronos.gmail' } }, title: 't', opener })
-  delete ctx.services.provider
-  assert.equal((await provider(by('cockpit.reviewer'))).length, 1)
-  assert.deepEqual(await provider(by('other.reviewer')), [])
+  assert.deepEqual(await provider({ type: by('x').type, title: 't' }), [])
+  // Our own mail window does.
   assert.equal((await provider(by('bronos.gmail'))).length, 1)
   await h.stop()
 })
 
 test('overlay buttons: a ctx without the member still activates and opens a thread', async () => {
-  const { ctx, h } = await signedIn({ noButtons: true, reviewer: { open: async () => ({}) } })
+  const { ctx, h } = await signedIn({ noButtons: true })
   assert.equal(ctx.buttonProviders.length, 0)
-  await ctx.sendPanel({ type: 'open', id: T.t1 })
+  await openWindow(ctx, T.t1, OWNER)
   assert.equal(ctx.overlays.length, 1)
   await h.stop()
 })

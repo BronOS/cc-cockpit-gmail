@@ -1,25 +1,24 @@
 'use strict'
-// The opened thread as one HTML document (the reviewer's HTML mode, and the plugin's own reader
-// page; design "The thread view"): the subject, then each message oldest first as a card (sender,
+// The opened thread as one HTML document (the mail window's, 0.7.0: drawn by the overlay kit's renderer;
+// design "The thread view"): the subject, then each message oldest first as a card (sender,
 // address, date, To and Cc, then the body as sanitize.js makes it, then its attachments), and the
 // details column (`aside`): from, to, cc, date, labels, the message count, the Gmail link. Unread
 // messages get `.new`. This file writes only fixed markup around the sanitized bodies, with the
-// classes the reviewer's allow-list keeps (card, card-header, meta, new, lozenge, lozenge-<tone>,
+// classes the kit's allow-list keeps (card, card-header, meta, new, lozenge, lozenge-<tone>,
 // facts, person, attachment-list, muted), and escapes every value it puts in.
 //
-// Size: the reviewer takes at most 2 MiB of html and 100,000 characters of aside. A message body
+// Size: at most 2 MiB of html and 100,000 characters of aside (the reviewer's caps, kept for the window). A message body
 // over 1 MB of markup becomes its plain text (cut); when the cards do not fit, the oldest messages
 // give way first, with a line that says how many are left out (the newest are what matters).
 //
-// The mail layout (0.6.0, `o.mail`, for a reviewer with the 'mail' feature: app 0.13.0): the subject
+// The mail layout (0.6.0, `o.mail`, the window's): the subject
 // as the page's h1, then each message as a `mail-msg` with its own header row (`mail-head`: avatar
 // initials, sender name and address, "to …", the time at the right with an Unread chip under it),
 // no card and no tint on unread mail (the overlay is neutral; the source's colour is the toolbar's).
-// A related item's card (`o.related`, the Jira issue a mail is about) and the remote-images bar
-// (`o.images`) come under the subject. Remote pictures are placeholders the reviewer fills later
-// (sanitize.js), so a mail's html does not depend on whether its pictures were loaded: buildCards
+// The remote-images bar (`o.images`) comes under the subject. Remote pictures are placeholders the page
+// fills later (sanitize.js), so a mail's html does not depend on whether its pictures were loaded: buildCards
 // runs once, the host loads what it may, and threadDocument assembles. Without `o.mail` the layout is
-// the one before 0.6.0 (cards), for an older reviewer and the plugin's own reader page.
+// the one before 0.6.0 (cards). Gmail draws no Jira issue (0.7.0, D13: the Jira plugin's part does).
 
 const { esc } = require('./entities')
 const { sanitizeHtml, sanitizeOriginal, textToHtml, htmlToText } = require('./sanitize')
@@ -82,14 +81,12 @@ function labelNames(ids, names = {}) {
  * @param {string} [o.asideTail] html added to the end of the details column (the issue's facts)
  * @param {boolean} [o.mail] the mail layout (see the header); remote pictures as placeholders
  * @param {{ loaded?: (id: string) => boolean }} [o.remote] which remote pictures the host loaded (their
- *   assets go with the annotate): those are not counted in the bar (and, outside the mail layout, are
+ *   assets go with the document): those are not counted in the bar (and, outside the mail layout, are
  *   written as pictures instead of their labels)
  * @param {{ actions?: boolean, address?: string }} [o.images] the bar's buttons and the sender they name
- * @param {string} [o.related] the related item's card (jira.js relatedCard), under the subject
  * @param {number} [o.now] the clock, for "Today 09:09"
  * @param {object} [o.built] buildCards' answer for these options, when the host already built it
- * @param {boolean} [o.original] with o.mail: each message's original (the reviewer's Original view,
- *   feature 'original') in `originals`, and the markers that place it (`data-reader`, `data-original`)
+ * @param {boolean} [o.original] with o.mail: each message's original (the window's Original view) in `originals`, and the markers that place it (`data-reader`, `data-original`)
  * @returns {{ html: string, aside?: string, omitted: number, remoteImages: number, remote: object[], originals: { id: string, html: string }[] }}
  */
 function threadDocument(o) {
@@ -105,7 +102,6 @@ function threadDocument(o) {
   if (o.mail) head = `<h1>${esc(o.title || '(no subject)')}</h1>`
   else head = o.aside ? `<div class="card"><h1>${esc(o.title || '(no subject)')}</h1></div>` : headerCard(o.title, facts, o.labels)
   parts.push(head)
-  if (o.mail && typeof o.related === 'string' && o.related) parts.push(o.related)
   if (o.note) parts.push(o.mail ? `<p class="mail-note"><em>${esc(o.note)}</em></p>` : `<p class="muted"><em>${esc(o.note)}</em></p>`)
   if (remoteImages) parts.push(o.mail ? imagesBar(remoteImages, o.images || {}) : `<p class="muted">${remoteImages} remote picture${remoteImages === 1 ? ' is' : 's are'} not shown: senders can tell when you open a mail by them. Settings › Plugins › Gmail can show them.</p>`)
   const tail = typeof o.tail === 'string' && o.tail ? o.tail : ''
@@ -165,10 +161,9 @@ function buildCards(o) {
 }
 
 /**
- * The remote-images bar of the mail layout: how many are not shown and why, and (`actions`: a
- * reviewer with the 'actions' and 'update' features) Show images and Always show from <sender>. The
- * reviewer turns each `data-action` span into a button and tells the host of a click; the bar is a
- * `data-part`, so update() hides it once the pictures are in.
+ * The remote-images bar of the mail layout: how many are not shown and why, and (`actions`) Show images
+ * and Always show from <sender> as `data-action` spans. The mail window passes no `actions` (0.7.0): its page
+ * draws the buttons by what its copy may do, outside the document; the bar is a `data-part` the page finds.
  */
 function imagesBar(n, o) {
   const text = `${n} remote image${n === 1 ? ' is' : 's are'} not shown (senders can track when you open mail).`
@@ -308,7 +303,7 @@ function people(header, max = 12) {
   return shown.join(' ')
 }
 
-/** The details column (reviewer `aside`, cc-cockpit 0.9.1+). */
+/** The details column (`aside`: the window's Details tab). */
 function threadDetails(facts, url, labelMap) {
   const first = facts[0] || {}
   const latest = facts[facts.length - 1] || {}

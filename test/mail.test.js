@@ -1,13 +1,13 @@
 'use strict'
-// The mail layout in the host (0.6.0): annotate's `kind: 'mail'` for a reviewer that has it, remote
-// pictures loaded only as the settings allow, Show images and Always show from <sender> through the
-// reviewer's `action` event and update(), the always-show senders' settings page, and an older
-// reviewer getting the cards as before. DNS and the picture requests are faked (io.resolve / send).
+// Remote pictures in the mail window (0.6.0; the window since 0.7.0): loaded only as the settings allow, Show
+// images and Always show from <sender> as the page's messages, decided by the copy's access (S10), the pictures
+// handed to every copy, and the always-show senders' settings page. DNS and the picture requests are faked
+// (io.resolve / send).
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const host = require('../dist/host')
 const { remoteAssetId } = require('../dist/lib/sanitize')
-const { fakeGmail, fakeOAuth, fakeCtx, fakeTriage, fakeStorage, tokens, fixture, picture, NOW } = require('./fakes')
+const { fakeGmail, fakeOAuth, fakeCtx, fakeTriage, fakeStorage, kitView, tokens, fixture, picture, NOW, OWNER, WRITER, READER } = require('./fakes')
 
 const CLIENT_FILE = JSON.stringify(fixture('client_secret.json'))
 const ID = { promo: '18f0a1b2c3d4e6a1', other: '18f0a1b2c3d4e6a2' }
@@ -62,13 +62,6 @@ function net() {
   return n
 }
 
-function mailReviewer(features = ['companion', 'prepare', 'type', 'mail', 'actions', 'update']) {
-  const r = { calls: [], updates: [], features: async () => features }
-  r.annotate = async (spec) => (r.calls.push(spec), { opened: true })
-  r.update = async (u) => (r.updates.push(u), { updated: true })
-  return r
-}
-
 async function until(fn, ms = 2000) {
   const end = Date.now() + ms
   while (!fn()) {
@@ -81,8 +74,8 @@ async function signedIn(opts = {}) {
   const reg = tokens()
   const gmail = fakeGmail({ tokens: reg, threads: threads(opts.extraHtml), lists: { unread: [ID.promo, ID.other], alerts: [], read: [] } })
   const n = net()
-  const ctx = fakeCtx({ project: {}, app: opts.app || {}, oauth: fakeOAuth(reg), triage: fakeTriage(), reviewer: opts.reviewer, appStorage: opts.appStorage, old: opts.old })
-  const h = host._start(ctx, { setInterval: () => 0, clearInterval: () => {}, fetch: gmail.fetch, now: () => NOW, setTimeout: () => 0, clearTimeout: () => {}, imageWaitMs: 50, remoteWaitMs: 2000, resolve: n.resolve, send: n.send })
+  const ctx = fakeCtx({ project: {}, app: opts.app || {}, oauth: fakeOAuth(reg), triage: fakeTriage(), appStorage: opts.appStorage, old: opts.old })
+  const h = host._start(ctx, { setInterval: () => 0, clearInterval: () => {}, fetch: gmail.fetch, now: () => NOW, setTimeout: () => 0, clearTimeout: () => {}, imageWaitMs: 50, remoteWaitMs: 2000, resolve: n.resolve, send: n.send, overlaySettleMs: 10 })
   await h.ready
   await ctx.sendPanel({ type: 'client', text: CLIENT_FILE })
   await ctx.sendPanel({ type: 'signIn' })
@@ -94,153 +87,176 @@ async function signedIn(opts = {}) {
 
 const key = (id) => `gmail:${id}`
 
-test('Ask (the default): placeholders and the bar with both buttons; nothing is fetched until a click', async () => {
-  const reviewer = mailReviewer()
-  const b = await signedIn({ reviewer })
-  await b.ctx.sendPanel({ type: 'open', id: ID.promo })
-  const c = reviewer.calls[0]
-  assert.equal(c.kind, 'mail')
-  assert.match(c.html, /^<h1>Spring sale<\/h1>\n<div class="mail-images-bar" data-part="images-bar"><span class="mail-images-text">2 remote images are not shown \(senders can track when you open mail\)\.<\/span> <span data-action="show-images">Show images<\/span> <span data-action="always-sender" [^>]*>Always show from news@shop\.example\.com<\/span><\/div>/)
-  assert.match(c.html, new RegExp(`<img data-asset="${remoteAssetId(HERO)}" alt="Spring sale" title="Spring sale" class="mail-remote">`))
-  assert.match(c.html, /class="mail-remote mail-minor"/, 'the logo is a minor placeholder')
-  assert.doesNotMatch(c.html, /cdn\.example\.com/)
-  assert.equal(c.assets, undefined)
+/** Open a row's window from the panel, connect the copies, and wait until each has the mail. */
+async function openWin(b, id, ...copies) {
+  const n = b.ctx.overlays.length
+  await b.ctx.sendPanel({ type: 'open', id })
+  const o = b.ctx.overlays[n]
+  for (const c of copies) o.connect(c)
+  for (const c of copies) await until(() => kitView(o, c.copy).phase === 'ready')
+  return o
+}
+
+const own = (o, copy, type) => kitView(o, copy).own.filter((m) => m.type === type)
+
+test('Ask (the default): placeholders and the bar\'s text; the buttons by access; nothing is fetched until a click', async () => {
+  const b = await signedIn()
+  const o = await openWin(b, ID.promo, OWNER, WRITER, READER)
+  const s = kitView(o, 'c-owner').state
+  assert.match(s.html, /^<h1>Spring sale<\/h1>\n<div class="mail-images-bar" data-part="images-bar"><span class="mail-images-text">2 remote images are not shown \(senders can track when you open mail\)\.<\/span><\/div>/)
+  assert.doesNotMatch(s.html, /data-action/, 'the page draws the buttons, by its copy\'s access')
+  assert.match(s.html, new RegExp(`<img data-asset="${remoteAssetId(HERO)}" alt="Spring sale" title="Spring sale" class="mail-remote">`))
+  assert.match(s.html, /class="mail-remote mail-minor"/, 'the logo is a minor placeholder')
+  assert.doesNotMatch(s.html, /cdn\.example\.com/)
+  assert.deepEqual(s.assets, [])
+  // S10: Show images (this mail) for the owner and a write guest; Always show (the app-wide list) for the owner only.
+  assert.deepEqual(s.images, { show: true, always: 'news@shop.example.com' })
+  assert.deepEqual(kitView(o, 'c-write').state.images, { show: true, always: '' })
+  assert.deepEqual(kitView(o, 'c-read').state.images, { show: false, always: '' })
+  assert.equal(s.keepView, true)
+  assert.equal(kitView(o, 'c-write').state.keepView, false)
   assert.deepEqual(b.n.resolved, [], 'not even a DNS lookup')
   await b.h.stop()
 })
 
-test('Show images: the pictures go into the open document with update(), the bar is hidden; a second open loads them at once', async () => {
-  const reviewer = mailReviewer()
-  const b = await signedIn({ reviewer })
-  await b.ctx.sendPanel({ type: 'open', id: ID.promo })
-  await b.ctx.serviceEvent('reviewer', 'action', { key: key(ID.promo), id: 'show-images', caller: 'bronos.gmail' })
-  await until(() => reviewer.updates.length)
-  const u = reviewer.updates[0]
-  assert.equal(u.key, key(ID.promo))
-  assert.deepEqual(u.assets.map((a) => a.id), [remoteAssetId(HERO), remoteAssetId(SIDE), remoteAssetId('https://cdn.example.com/logo.png')], 'the content first, the logo last')
-  assert.match(u.assets[0].dataUrl, /^data:image\/png;base64,/)
-  assert.deepEqual(u.hide, ['images-bar'])
-  assert.equal(u.status, undefined)
+test('Show images: the pictures go to every copy, the bar goes; a later copy has them; a second open loads them at once', async () => {
+  const b = await signedIn()
+  const o = await openWin(b, ID.promo, OWNER, READER)
+  o.send({ type: 'showImages' }, OWNER)
+  await until(() => own(o, 'c-owner', 'images').length === 1)
+  const ids = [remoteAssetId(HERO), remoteAssetId(SIDE), remoteAssetId('https://cdn.example.com/logo.png')]
+  assert.deepEqual(own(o, 'c-owner', 'asset').map((a) => a.id), ids, 'the content first, the logo last')
+  assert.match(own(o, 'c-owner', 'asset')[0].dataUrl, /^data:image\/png;base64,/)
+  assert.deepEqual(own(o, 'c-owner', 'images'), [{ type: 'images', hideBar: true, status: '' }])
+  assert.deepEqual(own(o, 'c-read', 'asset').map((a) => a.id), ids, 'a read guest sees what the owner showed')
   assert.deepEqual(b.n.sent, [HERO, SIDE, 'https://cdn.example.com/logo.png'])
-  // Shown for this mail for the rest of the run: opened again, the pictures come with the annotate.
-  await b.ctx.sendPanel({ type: 'open', id: ID.promo })
-  const again = reviewer.calls[1]
-  assert.equal(again.assets.length, 3)
-  assert.doesNotMatch(again.html, /mail-images-bar/)
+  // A copy that connects later gets them with the mail.
+  o.connect(WRITER)
+  await until(() => kitView(o, 'c-write').phase === 'ready')
+  const late = kitView(o, 'c-write').state
+  assert.deepEqual(late.assets.map((a) => a.id), ids)
+  assert.equal(late.barHidden, true)
+  assert.equal(late.images, null)
+  // Shown for this mail for the rest of the run: opened again, the pictures come with the mail.
+  o.close()
+  await new Promise((r) => setTimeout(r, 0))
+  const again = await openWin(b, ID.promo, OWNER)
+  assert.equal(kitView(again, 'c-owner').state.assets.length, 3)
+  assert.doesNotMatch(kitView(again, 'c-owner').state.html, /mail-images-bar/)
   await b.h.stop()
 })
 
-test('a click for another plugin, an unknown button or a key never opened is not acted on', async () => {
-  const reviewer = mailReviewer()
-  const b = await signedIn({ reviewer })
-  await b.ctx.sendPanel({ type: 'open', id: ID.promo })
-  await b.ctx.serviceEvent('reviewer', 'action', { key: key(ID.promo), id: 'show-images', caller: 'bronos.jira' })
-  await b.ctx.serviceEvent('reviewer', 'action', { key: key(ID.promo), id: 'delete-all', caller: 'bronos.gmail' })
-  await b.ctx.serviceEvent('reviewer', 'action', null)
+test('Show images refused for a read guest; Always show and the switch refused for any guest', async () => {
+  const appStorage = fakeStorage()
+  const b = await signedIn({ appStorage })
+  const o = await openWin(b, ID.promo, OWNER, WRITER, READER)
+  o.send({ type: 'showImages' }, READER)
+  o.send({ type: 'alwaysShow' }, READER)
+  o.send({ type: 'alwaysShow' }, WRITER)
+  o.send({ type: 'view', view: 'reader' }, WRITER)
+  o.send({ type: 'view', view: 'reader' }, READER)
+  // A missing or malformed `from` (no access, no copy, an access main never gives) refuses: no owner default.
+  for (const from of [undefined, null, {}, { view: 'desktop', copy: 'c-owner' }, { view: 'desktop', access: 'admin', copy: 'c-owner' }, { view: 'desktop', access: 'owner' }, 'owner']) {
+    o.send({ type: 'showImages' }, from)
+    o.send({ type: 'alwaysShow' }, from)
+    o.send({ type: 'view', view: 'reader' }, from)
+  }
+  await new Promise((r) => setTimeout(r, 40))
+  assert.deepEqual(b.n.sent, [])
+  assert.deepEqual(b.n.resolved, [])
+  assert.equal(own(o, 'c-read', 'asset').length + own(o, 'c-owner', 'asset').length, 0)
+  assert.equal(await appStorage.get('imageSenders'), undefined, 'no guest put a sender on the app-wide list')
+  assert.equal(await appStorage.get('viewBySender'), undefined, 'no guest\'s switch was kept')
+  // The owner's switch is kept for the sender; a write guest's Show images loads this mail (for this window only).
+  o.send({ type: 'view', view: 'reader' }, OWNER)
+  await until(() => appStorage.map.has('viewBySender'))
+  assert.match(JSON.stringify(await appStorage.get('viewBySender')), /news@shop\.example\.com/)
+  o.send({ type: 'showImages' }, WRITER)
+  await until(() => own(o, 'c-write', 'images').length === 1)
+  assert.equal(own(o, 'c-write', 'asset').length, 3)
+  assert.equal(await appStorage.get('imageSenders'), undefined)
+  assert.ok(!b.h.S.shownKeys.has(key(ID.promo)), 'a guest\'s press holds for this window only')
+  await b.h.stop()
+})
+
+test('an unknown message, or one for a closed window, is not acted on', async () => {
+  const b = await signedIn()
+  const o = await openWin(b, ID.promo, OWNER)
+  o.send({ type: 'delete-all' }, OWNER)
+  o.send(null, OWNER)
+  o.send('show-images', OWNER)
+  o.close()
+  await new Promise((r) => setTimeout(r, 0))
+  o.send({ type: 'showImages' }, OWNER)
   await new Promise((r) => setTimeout(r, 30))
-  assert.equal(reviewer.updates.length, 0)
   assert.equal(b.n.sent.length, 0)
-  // Ours but not remembered (opened before a restart): the button comes back with a line saying so.
-  await b.ctx.serviceEvent('reviewer', 'action', { key: 'gmail:18f0a1b2c3d4e6ff', id: 'show-images', caller: 'bronos.gmail' })
-  await until(() => reviewer.updates.length)
-  assert.deepEqual(reviewer.updates[0], { key: 'gmail:18f0a1b2c3d4e6ff', status: 'Open this mail again to show its images.' })
   await b.h.stop()
 })
 
 test('a private address is refused: the bar stays and the status line says why', async () => {
-  const reviewer = mailReviewer()
-  const b = await signedIn({ reviewer })
-  await b.ctx.sendPanel({ type: 'open', id: ID.other })
-  await b.ctx.serviceEvent('reviewer', 'action', { key: key(ID.other), id: 'show-images', caller: 'bronos.gmail' })
-  await until(() => reviewer.updates.length)
-  const u = reviewer.updates[0]
-  assert.equal(u.assets, undefined)
-  assert.equal(u.hide, undefined, 'the bar stays when no picture came')
-  assert.equal(u.status, '1 image could not be loaded (refused: lan.example.com is a private address).')
+  const b = await signedIn()
+  const o = await openWin(b, ID.other, OWNER)
+  o.send({ type: 'showImages' }, OWNER)
+  await until(() => own(o, 'c-owner', 'images').length === 1)
+  assert.deepEqual(own(o, 'c-owner', 'asset'), [])
+  assert.deepEqual(own(o, 'c-owner', 'images')[0], { type: 'images', hideBar: false, status: '1 image could not be loaded (refused: lan.example.com is a private address).' }, 'the bar stays when no picture came')
   assert.equal(b.n.sent.length, 0)
   assert.ok(b.ctx.logs.some(([, t]) => /remote image from lan\.example\.com: refused/.test(t)))
   assert.ok(!b.ctx.logs.some(([, t]) => /lan\.example\.com\/x\.png/.test(t)), 'the log has the host, not the URL')
   await b.h.stop()
 })
 
-test('Always show from <sender>: the sender goes on the app-wide list, this mail loads, the next mail of theirs loads at open', async () => {
-  const reviewer = mailReviewer()
+test('Always show from <sender>: the owner\'s click puts the sender on the app-wide list, this mail loads, the next mail of theirs loads at open', async () => {
   const appStorage = fakeStorage()
-  const b = await signedIn({ reviewer, appStorage })
-  await b.ctx.sendPanel({ type: 'open', id: ID.promo })
-  await b.ctx.serviceEvent('reviewer', 'action', { key: key(ID.promo), id: 'always-sender', caller: 'bronos.gmail' })
-  await until(() => reviewer.updates.length)
+  const b = await signedIn({ appStorage })
+  const o = await openWin(b, ID.promo, OWNER)
+  o.send({ type: 'alwaysShow' }, OWNER)
+  await until(() => own(o, 'c-owner', 'images').length === 1)
   assert.deepEqual(await appStorage.get('imageSenders'), ['news@shop.example.com'])
-  assert.equal(reviewer.updates[0].assets.length, 3)
+  assert.equal(own(o, 'c-owner', 'asset').length, 3)
   // Another window's host reads the list on its next open: here, a fresh run with the same store.
   await b.h.stop()
-  const r2 = mailReviewer()
-  const c = await signedIn({ reviewer: r2, appStorage })
-  await c.ctx.sendPanel({ type: 'open', id: ID.promo })
-  assert.equal(r2.calls[0].assets.length, 3)
-  assert.doesNotMatch(r2.calls[0].html, /mail-images-bar/)
+  const c = await signedIn({ appStorage })
+  const o2 = await openWin(c, ID.promo, OWNER)
+  assert.equal(kitView(o2, 'c-owner').state.assets.length, 3)
+  assert.doesNotMatch(kitView(o2, 'c-owner').state.html, /mail-images-bar/)
   // Ann is not on the list: her mail still asks.
-  await c.ctx.sendPanel({ type: 'open', id: ID.other })
-  assert.match(r2.calls[1].html, /Always show from ann@example\.com/)
+  const o3 = await openWin(c, ID.other, OWNER)
+  assert.deepEqual(kitView(o3, 'c-owner').state.images, { show: true, always: 'ann@example.com' })
   await c.h.stop()
 })
 
 test('Remote images "Always": every mail loads at open within the budget; a broken proxy loads none and says so', async () => {
-  const reviewer = mailReviewer()
-  const b = await signedIn({ reviewer, app: { remoteImages: 'always' } })
-  await b.ctx.sendPanel({ type: 'open', id: ID.promo })
-  assert.equal(reviewer.calls[0].assets.length, 3)
+  const b = await signedIn({ app: { remoteImages: 'always' } })
+  const o = await openWin(b, ID.promo, OWNER)
+  assert.equal(kitView(o, 'c-owner').state.assets.length, 3)
   await b.h.stop()
-  const r2 = mailReviewer()
-  const c = await signedIn({ reviewer: r2, app: { remoteImages: 'always', imageProxy: 'https://img.example.com/' } })
-  await c.ctx.sendPanel({ type: 'open', id: ID.promo })
-  assert.equal(r2.calls[0].assets, undefined)
+  const c = await signedIn({ app: { remoteImages: 'always', imageProxy: 'https://img.example.com/' } })
+  const o2 = await openWin(c, ID.promo, OWNER)
+  assert.deepEqual(kitView(o2, 'c-owner').state.assets, [])
   assert.equal(c.n.resolved.length, 0)
   assert.ok(c.ctx.lastState().problems.some((p) => /^imageProxy: /.test(p)))
+  // Show images says why nothing loads.
+  o2.send({ type: 'showImages' }, OWNER)
+  await until(() => own(o2, 'c-owner', 'images').length === 1)
+  assert.match(own(o2, 'c-owner', 'images')[0].status, /image proxy setting is not valid/)
   await c.h.stop()
 })
 
 test('the proxy: pictures are requested through it, the picture host is never resolved', async () => {
-  const reviewer = mailReviewer()
-  const b = await signedIn({ reviewer, app: { remoteImages: 'always', imageProxy: 'https://cdn.example.com/proxy?u={url}' } })
-  await b.ctx.sendPanel({ type: 'open', id: ID.other })
+  const b = await signedIn({ app: { remoteImages: 'always', imageProxy: 'https://cdn.example.com/proxy?u={url}' } })
+  const o = await openWin(b, ID.other, OWNER)
   // lan.example.com is not resolved (its DNS would learn of the open); the proxy fetches it.
   assert.deepEqual(b.n.sent, [`https://cdn.example.com/proxy?u=${encodeURIComponent(LAN)}`])
   assert.ok(!b.n.resolved.includes('lan.example.com'))
-  assert.equal(reviewer.calls[0].assets.length, 1)
+  assert.equal(kitView(o, 'c-owner').state.assets.length, 1)
   await b.h.stop()
-})
-
-test('an older reviewer (no mail feature): the cards, a label for each picture, no buttons; a listed sender still loads', async () => {
-  const reviewer = mailReviewer(['companion', 'prepare', 'type'])
-  const appStorage = fakeStorage()
-  await appStorage.set('imageSenders', ['news@shop.example.com'])
-  const b = await signedIn({ reviewer, appStorage })
-  await b.ctx.sendPanel({ type: 'open', id: ID.other })
-  const c = reviewer.calls[0]
-  assert.equal(c.kind, undefined)
-  assert.match(c.html, /<div class="card new">/)
-  assert.match(c.html, /<span class="muted">\[image: Map\]<\/span>/)
-  assert.doesNotMatch(c.html, /data-action/)
-  assert.match(c.aside, /<dl class="facts">/)
-  await b.ctx.sendPanel({ type: 'open', id: ID.promo })
-  assert.equal(reviewer.calls[1].assets.length, 3, 'the listed sender\'s pictures, as pictures (the logo too, once pictures are allowed)')
-  assert.match(reviewer.calls[1].html, new RegExp(`<img data-asset="${remoteAssetId(HERO)}" alt="Spring sale" title="Spring sale">`))
-  await b.h.stop()
-  // The mail layout without actions/update (a partial reviewer): the bar has no buttons.
-  const r2 = mailReviewer(['mail'])
-  const d = await signedIn({ reviewer: r2 })
-  await d.ctx.sendPanel({ type: 'open', id: ID.promo })
-  assert.equal(r2.calls[0].kind, 'mail')
-  assert.match(r2.calls[0].html, /mail-images-bar/)
-  assert.doesNotMatch(r2.calls[0].html, /data-action/)
-  await d.h.stop()
 })
 
 test('the settings page: lists, adds and removes senders; refuses what is not an address', async () => {
   const appStorage = fakeStorage()
   await appStorage.set('imageSenders', ['ann@example.com'])
-  const b = await signedIn({ reviewer: mailReviewer(), appStorage })
+  const b = await signedIn({ appStorage })
   const page = b.ctx.openSettingsPage()
   await page.send({ type: 'ready' })
   assert.deepEqual(page.posts.pop(), { type: 'senders', list: ['ann@example.com'] })
@@ -270,7 +286,7 @@ test('an app without ctx.settingsPage starts all the same', async () => {
 })
 
 test('an app settings change (Remote images) is read again and starts no poll', async () => {
-  const b = await signedIn({ reviewer: mailReviewer() })
+  const b = await signedIn()
   const before = b.gmail.calls.length
   await b.ctx.changeSettings(b.ctx.settings.project, { remoteImages: 'always' })
   assert.equal(b.h.S.app.remoteImages, 'always')

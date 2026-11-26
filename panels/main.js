@@ -208,7 +208,7 @@ function renderRow(r) {
     class: `row${r.unread ? ' unread' : ''}`,
     tabindex: '0',
     'aria-label': `${r.from}: ${r.subject}${r.unread ? ' (unread)' : ''}. Enter opens it.`,
-    title: `${r.subject}\n${r.address || r.from}\nClick to open${state.annotate ? ' (notes, Discuss, New session)' : ''}`,
+    title: `${r.subject}\n${r.address || r.from}\nClick to open`,
   })
   li.dataset.id = r.id
   li.addEventListener('click', (ev) => {

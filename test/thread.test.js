@@ -9,8 +9,6 @@ const { walkMessage, charsetOf, decodeText, imageMime, MAX_PARTS } = require('..
 const img = require('../dist/lib/images')
 const { threadDocument, threadDetails, labelNames, fmtSize, imagesBar, initials, when, HTML_MAX_BYTES } = require('../dist/lib/document')
 const { remoteAssetId } = require('../dist/lib/sanitize')
-const J = require('../dist/lib/jira')
-const { esc } = require('../dist/lib/entities')
 const { compactMessage } = require('../dist/lib/model')
 const { gmailUrl, alertUrl, readableText, discussPrompt, PROMPT_MAX } = require('../dist/lib/readable')
 const { ALLOWED } = require('../dist/lib/sanitize')
@@ -289,22 +287,3 @@ test('mail layout: remote pictures are placeholders; the bar counts the ones not
   assert.equal(imagesBar(1, {}).includes('1 remote image is not shown'), true)
 })
 
-test('mail layout: the related Jira card under the subject, from the mail\'s words or from the Jira service', () => {
-  // From the mail alone (no lookup answered): the subject's summary and the status move.
-  const change = J.statusChange('Ann Example changed the status\nStatus: Backlog → Ready to Test\n')
-  assert.deepEqual(change, { from: 'Backlog', to: 'Ready to Test' })
-  const fromMail = J.relatedCard({ key: 'ABC-1', url: 'https://jira.example.com/browse/ABC-1', issue: null, change, subject: '[JIRA] (ABC-1) Checkout fails', esc })
-  assert.equal(fromMail, '<div class="mail-related"><span class="mail-badge">JIRA</span><div class="mail-related-main"><div class="mail-related-title" title="ABC-1 Checkout fails">ABC-1 · Checkout fails</div><div class="mail-related-meta">Backlog <span class="mail-arrow">→</span> <span class="mail-status-to">Ready to Test</span></div></div><a class="mail-related-open" href="https://jira.example.com/browse/ABC-1">Open in Jira</a></div>')
-  // From the service: its summary, status, type and assignee; a later move shows as "now …".
-  const issue = { summary: 'Checkout fails on Safari', status: 'In Progress', type: 'Bug', assignee: 'Ann Example', mine: true }
-  const fromJira = J.relatedCard({ key: 'ABC-1', url: 'https://jira.example.com/browse/ABC-1', issue, change: null, subject: 'x', esc })
-  assert.match(fromJira, /ABC-1 · Checkout fails on Safari<\/div><div class="mail-related-meta">In Progress · Bug · Ann Example \(you\)<\/div>/)
-  assert.match(J.relatedCard({ key: 'ABC-1', issue, change, esc }), /Ready to Test<\/span> · now In Progress · Bug/)
-  assert.doesNotMatch(J.relatedCard({ key: 'ABC-1', url: 'javascript:alert(1)', esc }), /href/, 'https links only')
-  assert.equal(J.statusChange('no move here'), null)
-  assert.equal(J.statusChange('Status: Done → Done'), null)
-  assert.equal(J.summaryFromSubject('Re: [JIRA] (ABC-1) Checkout fails', 'ABC-1'), 'Checkout fails')
-  const d = threadDocument({ title: 'ABC-1', mail: true, related: fromMail, note: 'a note', messages: [mailMsg('m1', {})] })
-  assertReviewerSafe(d.html)
-  assert.match(d.html, /^<h1>ABC-1<\/h1>\n<div class="mail-related">.*<\/div>\n<p class="mail-note"><em>a note<\/em><\/p>\n<div class="mail-msg">/)
-})
