@@ -63,6 +63,8 @@ function readSettings(p) {
     markReadOnOpen: typeof s.markReadOnOpen === 'boolean' ? s.markReadOnOpen : false,
     // The inbox-feed sends an alert group as one item (the panel's row); off, one per thread.
     alertGroupsInInbox: typeof s.alertGroupsInInbox === 'boolean' ? s.alertGroupsInInbox : true,
+    // 0.9.0: the inbox-feed's `content(id)` (other plugins read a thread's text and pictures); off: they get previews only.
+    shareFullItems: typeof s.shareFullItems === 'boolean' ? s.shareFullItems : true,
   }
   return { cfg, problems }
 }

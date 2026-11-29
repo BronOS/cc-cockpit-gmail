@@ -6,6 +6,8 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
 
+const { readSettings } = require('../dist/lib/settings')
+
 const ROOT = path.join(__dirname, '..')
 const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'plugin.json'), 'utf8'))
 const sources = () => {
@@ -62,6 +64,16 @@ test('the settings schema: no regex anywhere; the secret field top-level, no def
   assert.equal(secret.format, 'secret')
   assert.ok(!('default' in secret))
   assert.deepEqual(Object.keys(secret).filter((k) => !['type', 'format', 'title', 'description', '$comment'].includes(k)), [])
+})
+
+test('shareFullItems (0.9.0): a boolean, on by default, read by readSettings with the schema\'s default', () => {
+  const s = manifest.contributes.settings.project.properties.shareFullItems
+  assert.equal(s.type, 'boolean')
+  assert.equal(s.default, true)
+  assert.equal(s.title, 'Let other plugins read full items')
+  assert.equal(readSettings({}).cfg.shareFullItems, s.default)
+  assert.equal(readSettings({ shareFullItems: false }).cfg.shareFullItems, false)
+  assert.equal(readSettings({ shareFullItems: 'no' }).cfg.shareFullItems, true)
 })
 
 test('no npm dependency: every require is node: or relative', () => {

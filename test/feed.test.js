@@ -7,7 +7,7 @@ const test = require('node:test')
 const assert = require('node:assert/strict')
 const host = require('../dist/host')
 const F = require('../dist/lib/feed')
-const { fakeGmail, fakeOAuth, fakeCtx, fakeTriage, fakeJiraService, kitView, tokens, fixture, NOW, T, ME, OWNER, READER } = require('./fakes')
+const { fakeGmail, fakeOAuth, fakeCtx, fakeTriage, fakeJiraService, kitView, tokens, fixture, picture, json, NOW, T, ME, OWNER, READER } = require('./fakes')
 
 const CLIENT_FILE = JSON.stringify(fixture('client_secret.json'))
 
@@ -208,7 +208,7 @@ function boot(opts = {}) {
   const gmail = fakeGmail({ tokens: reg, threads, lists, ...(opts.gmail || {}) })
   const ctx = fakeCtx({ project: { alertSenders: ['alerts@example.com'], ...(opts.project || {}) }, oauth: fakeOAuth(reg), triage: opts.triage === undefined ? fakeTriage() : opts.triage, jira: opts.jira ? fakeJiraService({ issues: { 'ABC-2': { mine: true, done: false } } }) : null, overlayRefuse: opts.overlayRefuse })
   let clock = NOW
-  const h = host._start(ctx, { setInterval: () => 0, clearInterval: () => {}, fetch: gmail.fetch, now: () => clock, setTimeout: () => 0, clearTimeout: () => {}, cliWaitMs: 3000, imageWaitMs: 50, overlaySettleMs: 10 })
+  const h = host._start(ctx, { setInterval: () => 0, clearInterval: () => {}, fetch: gmail.fetch, now: () => clock, setTimeout: () => 0, clearTimeout: () => {}, cliWaitMs: 3000, imageWaitMs: 50, overlaySettleMs: 10, ...(opts.io || {}) })
   return { gmail, ctx, h, feed: ctx.provided['inbox-feed'], tick: (ms) => (clock += ms) }
 }
 
@@ -237,9 +237,9 @@ const events = (b) => b.ctx.emitted.filter((e) => e.name === 'inbox-feed')
 
 test('the plugin provides inbox-feed v2 with the contract\'s methods and describes itself with its scope', async () => {
   const { feed, h } = boot({ project: { unreadDays: 7, readDays: 3 } })
-  assert.deepEqual(Object.keys(feed).sort(), ['act', 'describe', 'features', 'snapshot'])
+  assert.deepEqual(Object.keys(feed).sort(), ['act', 'content', 'describe', 'features', 'snapshot'])
   assert.deepEqual(await feed.describe(), { label: 'Mail', badge: 'MAIL', color: 'red', kind: 'mail', scope: 'unread of the last 7 days + read of the last 3 days' })
-  assert.deepEqual(await feed.features(), [])
+  assert.deepEqual(await feed.features(), ['content'])
   await h.stop()
 })
 
@@ -675,5 +675,168 @@ test('alert groups: switching the setting is a sync with the other ids; off is t
   await b.ctx.changeSettings({ alertSenders: ['alerts@example.com'], alertGroupsInInbox: true, rowsPerLane: 5 })
   assert.equal(lastOf(b, 'sync').length, k)
   await b.h.S.polling
+  await b.h.stop()
+})
+
+
+// ---- content(id) (0.9.0; Inbox's design-v2 "content", spec review A1-A3, A7, A9, A11, A13, A39) ----
+
+const b64 = (s) => Buffer.from(s).toString('base64url')
+/** The fake's full T.t1 (what Gmail answers now), its newest message (the item's rev) with this HTML body and these parts. */
+function newestBody(b, html, extra = []) {
+  const t = b.gmail.threads[T.t1]
+  const m = t.messages[t.messages.length - 1]
+  m.payload = { partId: '', mimeType: 'multipart/related', filename: '', headers: m.payload.headers, body: { size: 0 }, parts: [{ partId: '0', mimeType: 'text/html', filename: '', headers: [{ name: 'Content-Type', value: 'text/html; charset="UTF-8"' }], body: { size: html.length, data: b64(html) } }, ...extra] }
+  return m
+}
+const fullReads = (b) => b.gmail.calls.filter((c) => /\/threads\/[A-Za-z0-9_-]+$/.test(c.path) && c.url.includes('format=full'))
+const pic = (partId, o) => ({
+  partId,
+  mimeType: o.mime,
+  filename: o.name || '',
+  headers: [...(o.cid ? [{ name: 'Content-ID', value: `<${o.cid}>` }] : []), ...(o.attached ? [{ name: 'Content-Disposition', value: 'attachment' }] : [])],
+  body: o.data ? { size: o.data.length, data: o.data.toString('base64url') } : { size: 100, attachmentId: `att${partId}` },
+})
+
+test('content: the thread for the rev Inbox was told, oldest first, the reader\'s own message marked, the reply\'s quote gone', async () => {
+  const b = await signedIn()
+  newestBody(b, '<div>Please confirm the key rotation by Friday.</div><div class="gmail_quote">On Mon, Me wrote:<blockquote>Sure, working on it.</blockquote></div>')
+  const item = (await b.feed.snapshot()).items.find((i) => i.id === T.t1)
+  const c = await b.feed.content(T.t1)
+  assert.equal(c.rev, item.rev)
+  assert.equal(c.parts.length, 3)
+  assert.deepEqual(c.parts.map((p) => p.self === true), [false, true, false])
+  assert.equal(c.parts[0].from, 'Ann Smith')
+  assert.ok(c.parts.every((p, i, a) => typeof p.time === 'number' && (i === 0 || p.time >= a[i - 1].time)))
+  assert.equal(c.parts[2].text, 'Please confirm the key rotation by Friday.')
+  assert.equal(c.images, undefined)
+  assert.deepEqual(c, structuredClone(c), 'plain data')
+  await b.h.stop()
+})
+
+test('content: the sender\'s footer is cut', async () => {
+  const b = await signedIn()
+  newestBody(b, '<div>The Q4 plan is attached; please review it before the meeting.</div><div>You are receiving this email because you subscribed. <a href="https://news.example.com/u">Unsubscribe</a></div>')
+  const c = await b.feed.content(T.t1)
+  assert.equal(c.parts[2].text, 'The Q4 plan is attached; please review it before the meeting.')
+  await b.h.stop()
+})
+
+test('content: the newest message\'s pictures, at most 4, bytes checked and copied; one only the quote shows left out; no remote picture fetched', async () => {
+  const b = await signedIn({ gmail: { attachments: { '18f0a1b2c3d4e503': picture('jpeg') } } })
+  newestBody(b, '<p>The chart <img src="cid:chart@acme"> and <img src="https://tracker.example.com/p.png" alt="logo"></p><div class="gmail_quote"><blockquote>old <img src="cid:old@acme"></blockquote></div>', [
+    pic('1', { mime: 'image/png', cid: 'chart@acme', data: picture('png') }),
+    pic('2', { mime: 'image/png', cid: 'old@acme', data: picture('png') }),
+    pic('3', { mime: 'image/jpeg', name: 'a.jpg', attached: true }),
+    pic('4', { mime: 'image/gif', name: 'b.gif', attached: true, data: picture('gif') }),
+    pic('5', { mime: 'image/png', name: 'fake.png', attached: true, data: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"></svg>') }),
+    pic('6', { mime: 'image/webp', name: 'c.webp', attached: true, data: picture('webp') }),
+  ])
+  const c = await b.feed.content(T.t1)
+  // Four chosen (the shown inline one first, then attached in order); the fake PNG is dropped alone.
+  assert.deepEqual(c.images.map((i) => i.mime), ['image/png', 'image/jpeg', 'image/gif'])
+  assert.deepEqual(c.images.map((i) => i.name), ['chart', 'a.jpg', 'b.gif'])
+  for (const i of c.images) {
+    assert.equal(Object.getPrototypeOf(i.bytes), Uint8Array.prototype, 'a Uint8Array, not a Buffer')
+    assert.equal(i.bytes.buffer.byteLength, i.bytes.byteLength, 'its own ArrayBuffer')
+  }
+  assert.deepEqual(Buffer.from(c.images[1].bytes), picture('jpeg'))
+  assert.ok(c.parts[2].text.startsWith('The chart'))
+  assert.ok(!b.gmail.calls.some((x) => x.url.includes('tracker.example.com')), 'no remote picture')
+  await b.h.stop()
+})
+
+test('content answers null for an id it never told, a bad id, signed out and while the poll backs off, without reading Gmail', async () => {
+  const b = await signedIn()
+  const before = fullReads(b).length
+  assert.equal(await b.feed.content('18f0a1b2c3d4e5ff'), null)
+  assert.equal(await b.feed.content(42), null)
+  b.h.S.backoffMinutes = 4
+  assert.equal(await b.feed.content(T.t1), null)
+  b.h.S.backoffMinutes = 0
+  const status = b.h.auth.status
+  b.h.auth.status = () => ({ signedIn: false, signedOutReason: 'expired' })
+  assert.equal(await b.feed.content(T.t1), null)
+  b.h.auth.status = status
+  assert.equal(fullReads(b).length, before)
+  assert.ok(await b.feed.content(T.t1), 'an answer once nothing stands in the way')
+  await b.h.stop()
+})
+
+test('content: a 429 answers null and holds content reads for 60 s; the poll\'s backoff, error and sync state stay', async () => {
+  let busy = false
+  const b = await signedIn({ gmail: { routes: (u) => (busy && u.searchParams.get('format') === 'full' ? json(fixture('error-429.json'), 429) : null) } })
+  await new Promise((r) => setTimeout(r, 30))
+  const syncs = lastOf(b, 'sync').length
+  busy = true
+  assert.equal(await b.feed.content(T.t1), null)
+  busy = false
+  assert.equal(await b.feed.content(T.t1), null, 'held')
+  assert.equal(b.h.S.backoffMinutes, 0)
+  assert.equal(b.h.S.error, null)
+  assert.equal(lastOf(b, 'sync').length, syncs)
+  b.tick(60000)
+  assert.ok(await b.feed.content(T.t1))
+  await b.h.stop()
+})
+
+test('content: one at a time (a call meanwhile is null), past the deadline null, at most 30 started a minute', async () => {
+  let hold = false
+  const b = await signedIn({ io: { contentWaitMs: 100 }, gmail: { routes: (u, init) => (hold && u.searchParams.get('format') === 'full' ? new Promise((_, rej) => init.signal.addEventListener('abort', () => rej(new Error('aborted')))) : null) } })
+  hold = true
+  const first = b.feed.content(T.t1)
+  assert.equal(await b.feed.content(T.t1), null, 'busy')
+  assert.equal(await first, null, 'past the deadline')
+  hold = false
+  for (let i = 0; i < 29; i++) assert.ok(await b.feed.content(T.t1), `call ${i + 2}`)
+  assert.equal(await b.feed.content(T.t1), null, 'the 31st in a minute')
+  b.tick(60000)
+  assert.ok(await b.feed.content(T.t1))
+  await b.h.stop()
+})
+
+test('content: a message newer than the told rev is left out (the poll is behind); the rev\'s message gone is null', async () => {
+  const b = await signedIn()
+  const t = b.gmail.threads[T.t1]
+  const rev = t.messages[t.messages.length - 1].id
+  const newer = structuredClone(t.messages[t.messages.length - 1])
+  newer.id = '18f0a1b2c3d4e5e9'
+  newer.internalDate = String(Number(newer.internalDate) + 60000)
+  t.messages.push(newer)
+  const c = await b.feed.content(T.t1)
+  assert.equal(c.rev, rev)
+  assert.equal(c.parts.length, 3)
+  t.messages.splice(t.messages.length - 2, 1)
+  assert.equal(await b.feed.content(T.t1), null)
+  await b.h.stop()
+})
+
+test('content of an alert group: only the thread holding its rev\'s message is read (A39)', async () => {
+  const b = await signedIn()
+  const item = (await b.feed.snapshot()).items.find((i) => i.id === 'alert:HighCPU')
+  const before = fullReads(b).length
+  const c = await b.feed.content('alert:HighCPU')
+  assert.equal(c.rev, item.rev)
+  assert.equal(fullReads(b).length - before, 1)
+  assert.ok(c.parts.length >= 1)
+  await b.h.stop()
+})
+
+test('the share setting: off leaves content out of features() and content answers null; each change is a sync', async () => {
+  const b = await signedIn()
+  await new Promise((r) => setTimeout(r, 30))
+  const n = lastOf(b, 'sync').length
+  await b.ctx.changeSettings({ alertSenders: ['alerts@example.com'], shareFullItems: false })
+  assert.equal(lastOf(b, 'sync').length, n + 1)
+  assert.deepEqual(await b.feed.features(), [])
+  await b.h.S.polling
+  const before = fullReads(b).length
+  assert.equal(await b.feed.content(T.t1), null)
+  assert.equal(fullReads(b).length, before, 'nothing read')
+  await b.ctx.changeSettings({ alertSenders: ['alerts@example.com'], shareFullItems: true })
+  assert.equal(lastOf(b, 'sync').length, n + 2)
+  assert.deepEqual(await b.feed.features(), ['content'])
+  await b.h.S.polling
+  assert.ok(await b.feed.content(T.t1))
   await b.h.stop()
 })

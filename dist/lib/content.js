@@ -1,0 +1,108 @@
+'use strict'
+// `content(id)` of the inbox-feed (0.9.0; Inbox's design-v2 "content", spec review A1-A3, A7, A9, A39-A41):
+// a thread's messages as the text the mail window's reading layout shows, for another plugin (bronos.fm
+// writes a one-line summary of it). Pure: the host fetches the thread and the pictures.
+//
+// - The text: the HTML part when the message has one (the reading layout's choice, document.js),
+//   sanitized as the window does and read back by htmlToText with `cut`, which skips every <details>:
+//   that is where sanitizeHtml folds quoted history (Gmail, Apple Mail, Outlook, Yahoo) and the sender's
+//   footer, and where textToHtml folds a plain body's trailing quote. A plain-only message goes through
+//   textToHtml for the same fold. Known limits (README): a personal signature is not cut, nor a footer
+//   above a quote (foldFooter folds nothing then), and a sender's own <details> goes too.
+// - Caps (A3): a message 10,000 characters, cut at its end; then the oldest messages go whole until the
+//   total is at most 50,000, except the first (the thread's opening), which stays.
+// - `from`: the display name, else the address, at most 120 (A41); `self` marks the account's own
+//   messages (A7), so a summary can tell "he replied" from "they ask".
+// - Pictures (A9): the newest message's only, an inline one only when the kept text shows it (a reply
+//   carries the quoted mail's inline pictures as parts of its own), attached ones always.
+
+const { sanitizeHtml, htmlToText, textToHtml } = require('./sanitize')
+const { walkMessage } = require('./mime')
+const { compactMessage } = require('./model')
+const { RASTER } = require('./images')
+const { cut } = require('./util')
+
+const PART_MAX = 10000
+const TOTAL_MAX = 50000
+const FROM_MAX = 120
+const NAME_MAX = 200
+const MAX_IMAGES = 4
+
+/**
+ * One message's reading text with quotes and the footer cut, and the cid keys of the inline pictures
+ * that text shows.
+ * @param {object} raw a format=full message
+ * @param {Map<string, { html?: string, plain?: string }>} [bodies] the long bodies fetched apart (host bigBodies)
+ * @returns {{ text: string, cids: Set<string> }}
+ */
+function messageContent(raw, bodies) {
+  const w = walkMessage(raw)
+  const extra = bodies && bodies.get(String(raw.id))
+  const html = w.html || (extra && extra.html) || ''
+  const plain = w.plain || (extra && extra.plain) || ''
+  const cids = new Set()
+  let text = ''
+  if (html.trim()) {
+    // Each inline picture gets an asset id, so the kept text can say which of them it shows.
+    const idOf = new Map() // cid key -> asset id
+    const r = sanitizeHtml(html, {
+      cid: (k) => {
+        if (!idOf.has(k)) idOf.set(k, `c${idOf.size}`)
+        return idOf.get(k)
+      },
+    })
+    const shown = new Set()
+    text = htmlToText(r.html, { cut: true, assets: shown })
+    for (const [k, id] of idOf) if (shown.has(id)) cids.add(k)
+  }
+  if (!text.trim() && plain.trim()) text = htmlToText(textToHtml(plain), { cut: true })
+  if (!text.trim()) text = compactMessage(raw).snippet
+  return { text: String(text).trim(), cids }
+}
+
+/**
+ * The parts of FeedContent, oldest first, within the caps; null when no message has any text (A10).
+ * @param {object[]} messages format=full messages, oldest first
+ * @param {{ account?: string, bodies?: Map }} o `account`: the signed-in address (lower case)
+ * @returns {{ parts: { from?: string, time?: number, self?: true, text: string }[], cids: Set<string> } | null}
+ *   `cids`: those the newest message's text shows
+ */
+function contentParts(messages, o = {}) {
+  let cids = new Set()
+  let parts = []
+  messages.forEach((raw, i) => {
+    const m = compactMessage(raw)
+    const c = messageContent(raw, o.bodies)
+    if (i === messages.length - 1) cids = c.cids
+    if (!c.text) return
+    const p = { text: cut(c.text, PART_MAX) }
+    const from = cut(m.from || m.address, FROM_MAX)
+    if (from) p.from = from
+    if (m.at > 0) p.time = m.at
+    if (o.account && m.address === o.account) p.self = true
+    parts.push(p)
+  })
+  if (!parts.length) return null
+  let total = parts.reduce((n, p) => n + p.text.length, 0)
+  // The opening stays: what the thread is about. Each part is at most PART_MAX, so two always fit.
+  while (total > TOTAL_MAX && parts.length > 2) {
+    total -= parts[1].text.length
+    parts = [parts[0], ...parts.slice(2)]
+  }
+  return { parts, cids }
+}
+
+/**
+ * The picture parts of a message content may carry, for images.selectImages: png, jpeg, gif and webp
+ * only (the bytes are checked again once fetched), an inline one only when its cid is in `cids`.
+ * @param {object} raw the newest message
+ * @param {Set<string>} cids from contentParts
+ */
+function imageParts(raw, cids) {
+  const at = Number(raw.internalDate) || 0
+  return walkMessage(raw)
+    .images.filter((i) => RASTER.has(i.mime) && (!i.inline || cids.has(i.cid)))
+    .map((i) => ({ ...i, name: cut(i.name, NAME_MAX), messageId: String(raw.id), at }))
+}
+
+module.exports = { messageContent, contentParts, imageParts, PART_MAX, TOTAL_MAX, FROM_MAX, MAX_IMAGES }

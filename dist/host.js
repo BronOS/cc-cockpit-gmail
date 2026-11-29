@@ -45,6 +45,8 @@ const { hashOf, sha, oneLine, cut, rowId, mapLimit, gmailId, emailAddress, ALERT
 const J = require('./lib/jira')
 const { MAX_TOTAL_CHARS } = require('./lib/images')
 const V = require('./lib/views')
+const C = require('./lib/content')
+const { createLimiter } = require('./lib/limit')
 // The overlay kit's host side (vendored and pinned, D9: vendor/cc-kit, test/kit-pin.test.js).
 const { makePage } = require('../vendor/cc-kit/host/shared-page')
 
@@ -56,6 +58,8 @@ const CLI_WAIT_MS = 25000 // `ccc` gives a handler 30 s
 const IMAGE_TIMEOUT_MS = 20000
 const BACKOFF_MAX_MINUTES = 30
 const ALERT_THREADS_SHOWN = 10 // design: opening an alert row shows its newest 10 threads
+const CONTENT_WAIT_MS = 20000 // a content(id) call's budget: the thread, its long bodies and pictures (A13)
+const CONTENT_RATE_MS = 60000 // after a 429 on a content read without Retry-After: none for this long (A2)
 const BODY_PART_MAX = 2 * 1024 * 1024 // a text body Gmail did not send inline, fetched apart
 // Jira mail (0.2.0, the bronos.jira plugin's `jira` service). A poll waits for Jira at most this long
 // (site() and the lookups of one triage round); what lands later re-judges the rows.
@@ -462,6 +466,7 @@ function start(ctx, io = {}) {
 
   ctx.onSettingsChange(async () => {
     const groupsBefore = cfg().alertGroupsInInbox
+    const shareBefore = cfg().shareFullItems
     const before = S.settings
     S.settings = readSettings(ctx.settings.project)
     S.app = readAppSettings(ctx.settings.app)
@@ -479,7 +484,8 @@ function start(ctx, io = {}) {
     rebuild()
     // Grouping on or off changes every alert item's id (a group's `alert:<name>` against its thread
     // ids): a `sync`, so Inbox drops the old ids at once, rather than a diff of gone and new items.
-    if (cfg().alertGroupsInInbox !== groupsBefore && told.started && !S.stopped) feedEmit('sync', feedSync())
+    // The share setting changes features() (content), which a caller reads again on each sync (L2, A11).
+    if ((cfg().alertGroupsInInbox !== groupsBefore || cfg().shareFullItems !== shareBefore) && told.started && !S.stopped) feedEmit('sync', feedSync())
     postState()
     if (signedIn()) void pollNow('settings', true)
   })
@@ -1770,15 +1776,101 @@ function start(ctx, io = {}) {
     }
   }
 
+  // ---- content(id) of the inbox-feed (0.9.0, lib/content.js; Inbox's design-v2, spec review A1-A3, A9, A13, A39) ----
+
+  // Another plugin's reads, on top of the polls: 1 at a time, 30 a minute, none waiting (A2).
+  const contentLimit = createLimiter({ concurrency: 1, perMinute: 30, queue: 0, what: 'content reads', now })
+  let contentNotBefore = 0 // a 429 on a content read: none before this; the poll's backoff and S.error stay as they are
+
+  /**
+   * `content(id)`: the thread's text and its newest message's pictures, for the rev Inbox was last told,
+   * or null (not an item, setting off, signed out, Gmail busy, past the deadline, the rev's message not
+   * there any more). Never rejects; the caller retries later.
+   */
+  async function feedContent(id) {
+    await ready
+    if (typeof id !== 'string' || !cfg().shareFullItems || !signedIn() || S.backoffMinutes || now() < contentNotBefore) return null
+    // A1: the rev as last told (an `item` or `sync`), not one built now: the caller asks for what it heard.
+    const item = told.sent.get(id)
+    if (!item) return null
+    return contentLimit.run(() => readContent(id, item.rev)).catch(() => null)
+  }
+
+  /** The cached thread that holds message `rev`: the thread itself, or for an alert group the one of its threads (A39). */
+  function threadOfRev(id, rev) {
+    if (!id.startsWith(ALERT)) return id
+    const row = rowOf(rowIdOfItem(id))
+    const threads = (S.cache && S.cache.threads) || {}
+    if (!row || row.kind !== 'alert') return null
+    return row.group.threadIds.find((tid) => ((threads[tid] && threads[tid].messages) || []).some((m) => String(m.id) === rev)) || null
+  }
+
+  async function readContent(id, rev) {
+    const ms = io.contentWaitMs === undefined ? CONTENT_WAIT_MS : io.contentWaitMs
+    const deadline = Date.now() + ms
+    const ctl = new AbortController()
+    const stop = () => ctl.abort()
+    const timer = setTimeout(stop, ms)
+    abort.signal.addEventListener('abort', stop)
+    try {
+      const tid = threadOfRev(id, rev)
+      if (!tid) return null
+      const t = await loadThread(tid, ctl.signal)
+      if (ctl.signal.aborted) return null
+      // Oldest first; what is newer than the rev's message is the next rev's (the poll is behind): left out.
+      const at = t.messages.findIndex((m) => String(m.id) === rev)
+      if (at < 0) return null
+      const messages = t.messages.slice(0, at + 1)
+      const c = C.contentParts(messages, { account: (S.cache && S.cache.account) || '', bodies: t.bodies })
+      if (!c) return null
+      const images = await contentImages(messages[at], c.cids, ctl.signal, deadline)
+      return { rev, parts: c.parts, ...(images.length ? { images } : {}) }
+    } catch (e) {
+      if (e && e.kind === 'rate') contentNotBefore = now() + (e.retryAfter > 0 ? e.retryAfter * 1000 : CONTENT_RATE_MS)
+      ctx.log.warn(`content ${cut(id, 60)}: ${e && e.message ? e.message : e}`)
+      return null
+    } finally {
+      clearTimeout(timer)
+      abort.signal.removeEventListener('abort', stop)
+    }
+  }
+
+  /**
+   * The newest message's pictures as FeedContent images, within what is left of the deadline (late ones
+   * are left out, the text answers anyway). The mail window's image cache is read, never written: a first
+   * run over hundreds of mails would push out the window's own pictures (A9).
+   */
+  async function contentImages(raw, cids, signal, deadline) {
+    const { wanted } = selectImages(C.imageParts(raw, cids), { max: C.MAX_IMAGES })
+    if (!wanted.length) return []
+    const cache = imgCache()
+    const r = await gatherImages({
+      wanted,
+      download: (img, s) => gmail.attachment(img.messageId, img.attachmentId, { maxBytes: MAX_IMAGE_BYTES, signal: s || signal, timeoutMs: IMAGE_TIMEOUT_MS }),
+      cache: { get: (key) => cache.get(key), put: async () => {} },
+      waitMs: Math.max(0, deadline - Date.now()),
+      signal,
+    })
+    const out = []
+    for (const a of r.assets) {
+      // A copy with its own ArrayBuffer (A9): structuredClone copies a Buffer's whole backing store, which for
+      // a pooled Buffer holds other memory of this host. The mime is the sniffed one (gatherImages).
+      const bytes = new Uint8Array(Buffer.from(a.dataUrl.slice(a.dataUrl.indexOf(',') + 1), 'base64'))
+      if (bytes.byteLength <= MAX_IMAGE_BYTES) out.push({ mime: a.mime, bytes, ...(a.name ? { name: a.name } : {}) })
+    }
+    return out
+  }
+
   if (ctx.services && typeof ctx.services.provide === 'function') {
     ctx.services.provide('inbox-feed', {
       describe: async () => ({ ...F.DESCRIBE, scope: F.scopeLine(cfg()) }),
-      features: async () => [...F.FEATURES],
+      features: async () => F.features(cfg()),
       async snapshot() {
         await ready
         return feedSync()
       },
       act: (id, action, opts) => feedAct(id, action, opts),
+      content: (id) => feedContent(id),
     })
   }
 

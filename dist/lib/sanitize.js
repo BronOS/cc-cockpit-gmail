@@ -1044,6 +1044,9 @@ const BLOCK = new Set(['p', 'div', 'br', 'tr', 'li', 'h1', 'h2', 'h3', 'h4', 'h5
  * A mail's HTML as plain text (`ccc gmail show`, Discuss, the window's Ask): blocks on their
  * own lines, list items with "- ", a link as `text <url>` when the text is not the address, hidden
  * parts and images left out (with `o.alts`, an image is its alt text), quoted history kept but marked.
+ * `o.cut` (content.js, on sanitizeHtml's or textToHtml's output): every <details> is left out, which is
+ * where those fold quoted history and the sender's footer; `o.assets`, a Set, gets the `data-asset` of
+ * each picture the text keeps (which inline pictures the kept text shows).
  */
 function htmlToText(html, o = {}) {
   const { root } = parse(html)
@@ -1055,8 +1058,10 @@ function htmlToText(html, o = {}) {
     }
     if (depth > MAX_DEPTH || isHidden(n)) return
     const name = n.name
+    if (o.cut && name === 'details') return
     if (name === 'br') return void parts.push('\n')
     if (name === 'img') {
+      if (o.assets && n.attrs.get('data-asset')) o.assets.add(n.attrs.get('data-asset'))
       // `o.alts`: a picture's alt as text (the Jira card reads "Backlog → Ready" where the arrow is a picture).
       if (o.alts) {
         const alt = attrText(n.attrs.get('alt') || '').replace(/\s+/g, ' ').trim()
