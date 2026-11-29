@@ -382,10 +382,11 @@ needs cc-cockpit 0.10.0, and the toolbar buttons below need an app with `ctx.ove
 
 **Full items (0.9.0, `content`).** With `shareFullItems` on (the default) the feed's `features()` lists
 `content`, and another plugin may ask `content(id)` for one item: the thread read fresh from Gmail
-(`threads.get`, the same read the mail window makes) up to the item's current `rev`, oldest message first,
+(`threads.get`, the same read the mail window makes) up to the item's current `rev` (and your own later
+replies), oldest message first,
 each as the text the mail window's reader shows with the **quoted history and the sender's footer cut**
 (the folds the reader puts behind "Quoted text" and "Sender's footer"), your own messages marked `self`,
-and the pictures of the newest message (at most 4, png, jpeg, gif or webp, 700 KiB each; an inline one
+and the pictures of the newest message you did not write (at most 4, png, jpeg, gif or webp, 700 KiB each; an inline one
 only when the kept text shows it; a picture cut off at its end is left out). A mail with no text at all
 gives no parts (its pictures may still come). An alert group gives the thread holding its newest alert. Caps: 10,000
 characters a message, 50,000 in all (the oldest go first, the thread's first message stays). It answers
