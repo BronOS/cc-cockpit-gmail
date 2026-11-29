@@ -141,6 +141,12 @@
             "description": "The Inbox plugin gets an alert group as one item, as the Alerts lane shows it (Mark read marks all its threads read; a new alert brings it back). Off: one item per alert thread.",
             "default": true
           },
+          "shareFullItems": {
+            "type": "boolean",
+            "title": "Let other plugins read full items",
+            "description": "Other plugins of this project that read the Inbox feed (an on-device summary plugin, for one) may read a thread's whole text and the pictures of its newest message, not only its subject and preview. Off: they get the subject and preview only.",
+            "default": true
+          },
           "markReadOnOpen": {
             "type": "boolean",
             "title": "Opening a thread marks it read",

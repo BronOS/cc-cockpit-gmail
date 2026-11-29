@@ -25,13 +25,20 @@ const { addressedTo, threadFacts } = require('./model')
 const { groupTitle } = require('./alerts')
 
 const DESCRIBE = Object.freeze({ label: 'Mail', badge: 'MAIL', color: 'red', kind: 'mail' })
-const FEATURES = Object.freeze([])
 const MAX_ITEMS = 1000
 const MAX_GONE = 500
 const CUTS = { title: 300, preview: 1000, name: 120, address: 254, label: 40, labels: 20, scope: 120, message: 300 }
 const ACTION_LABELS = { open: 'Open', markRead: 'Mark read', markUnread: 'Mark unread' }
 const PLACE = Object.freeze({ kind: 'folder', name: 'Inbox' })
 const MAX_ID = 200 // the contract's id cap; an alert name may be 200 characters (util.MAX_ALERT_NAME) before `alert:`
+
+/**
+ * `features()`: `content` (0.9.0, lib/content.js) while the setting `shareFullItems` is on (the person's choice). The
+ * host sends a `sync` when it changes: nothing else tells a caller that features() changed.
+ */
+function features(cfg) {
+  return cfg && cfg.shareFullItems ? ['content'] : []
+}
 
 /** `scope` of describe(): what the feed holds, from the settings (a hidden lane is not in it). */
 function scopeLine(cfg) {
@@ -222,4 +229,4 @@ function goneChunks(ids) {
   return out
 }
 
-module.exports = { DESCRIBE, FEATURES, MAX_ITEMS, MAX_GONE, ACTION_LABELS, scopeLine, threadItem, groupItem, groupItemId, feedItems, diffFeed, goneChunks }
+module.exports = { DESCRIBE, features, MAX_ITEMS, MAX_GONE, ACTION_LABELS, scopeLine, threadItem, groupItem, groupItemId, feedItems, diffFeed, goneChunks }

@@ -61,7 +61,7 @@ test('emailAddress lower-cases and refuses search syntax', () => {
 
 test('readSettings: defaults, clamps, lane switches, alert senders checked in code', () => {
   const { cfg, problems } = readSettings({})
-  assert.deepEqual(cfg, { clientId: '', clientSecret: '', lanes: { unread: true, alerts: true, read: true }, alertSenders: [], rowsPerLane: 10, unreadDays: 14, maxUnread: 15, readDays: 2, maxRead: 10, pollMinutes: 2, triageText: 'full', markReadOnOpen: false, alertGroupsInInbox: true })
+  assert.deepEqual(cfg, { clientId: '', clientSecret: '', lanes: { unread: true, alerts: true, read: true }, alertSenders: [], rowsPerLane: 10, unreadDays: 14, maxUnread: 15, readDays: 2, maxRead: 10, pollMinutes: 2, triageText: 'full', markReadOnOpen: false, alertGroupsInInbox: true, shareFullItems: true })
   assert.deepEqual(problems, [])
   const r = readSettings({ clientId: 'nope', maxUnread: 1000, pollMinutes: 0, readDays: 'x', lanes: { read: false, unread: 'yes' }, alertSenders: ['A@x.org', 'a@x.org', '', 'bad one', 7], triageText: 'summary' })
   assert.equal(r.cfg.clientId, '')

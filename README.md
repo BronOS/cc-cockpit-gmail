@@ -142,6 +142,7 @@ Settings > This project > Gmail, or from a tab: `ccc plugin config bronos.gmail 
 | `pollMinutes` | 2 | only while the project's window is open |
 | `triageText` | `full` | `full` or `summary` (see Privacy) |
 | `alertGroupsInInbox` | `true` | "Alerts in the Inbox: one item per alert group": the Inbox plugin gets an alert group as one item, as the Alerts lane shows it; off: one item per alert thread |
+| `shareFullItems` | `true` | "Let other plugins read full items": other plugins of the project that read the Inbox feed (an on-device summary plugin, for one) may read a thread's whole text and its newest message's pictures (`content`, below); off: subject and preview only |
 | `markReadOnOpen` | `false` | on: opening a thread from the panel marks it read in Gmail (an alert row: the threads it shows); off (the default since 0.4.0): it stays unread until you press Mark read |
 
 ```sh
@@ -378,6 +379,21 @@ unread (the same write as Mark read). The panel's footer shows the scope line In
 leaves your machine: the data goes to another plugin of the same project. Inbox 0.2.0 reads v2; an
 older Inbox (v1) no longer gets Mail from this version. Providing needs no newer app; Inbox 0.2.0 itself
 needs cc-cockpit 0.10.0, and the toolbar buttons below need an app with `ctx.overlay.buttons` (0.10).
+
+**Full items (0.9.0, `content`).** With `shareFullItems` on (the default) the feed's `features()` lists
+`content`, and another plugin may ask `content(id)` for one item: the thread read fresh from Gmail
+(`threads.get`, the same read the mail window makes) up to the item's current `rev`, oldest message first,
+each as the text the mail window's reader shows with the **quoted history and the sender's footer cut**
+(the folds the reader puts behind "Quoted text" and "Sender's footer"), your own messages marked `self`,
+and the pictures of the newest message (at most 4, png, jpeg, gif or webp, 700 KiB each; an inline one
+only when the kept text shows it; a picture cut off at its end is left out). A mail with no text at all
+gives no parts (its pictures may still come). An alert group gives the thread holding its newest alert. Caps: 10,000
+characters a message, 50,000 in all (the oldest go first, the thread's first message stays). It answers
+null for an id it did not send, signed out, while Gmail is busy (the polls back off, or a 429 on these
+reads: then none for a minute), after 20 s, past 1 read at a time or 30 a minute, and with the setting
+off. Remote pictures are never fetched. Switching the setting sends the whole list again, so a reader
+sees `features()` change. Known limits: a personal signature ("-- " and a name) is not cut, nor a
+footer above quoted history, and a mail's own collapsible sections (`<details>`) are left out with the folds.
 
 **Thread overlays.** A thread (and, with `alertGroupsInInbox` on, an alert group) opens with the overlay type `inbox-item { source: "bronos.gmail", id }`
 (the window starts at once, before the thread is read). On an app that has `ctx.overlay.buttons`, the window of one of
