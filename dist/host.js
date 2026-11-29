@@ -58,8 +58,8 @@ const CLI_WAIT_MS = 25000 // `ccc` gives a handler 30 s
 const IMAGE_TIMEOUT_MS = 20000
 const BACKOFF_MAX_MINUTES = 30
 const ALERT_THREADS_SHOWN = 10 // design: opening an alert row shows its newest 10 threads
-const CONTENT_WAIT_MS = 20000 // a content(id) call's budget: the thread, its long bodies and pictures (A13)
-const CONTENT_RATE_MS = 60000 // after a 429 on a content read without Retry-After: none for this long (A2)
+const CONTENT_WAIT_MS = 20000 // a content(id) call's budget: the thread, its long bodies and pictures
+const CONTENT_RATE_MS = 60000 // after a 429 on a content read without Retry-After: none for this long
 const BODY_PART_MAX = 2 * 1024 * 1024 // a text body Gmail did not send inline, fetched apart
 // Jira mail (0.2.0, the bronos.jira plugin's `jira` service). A poll waits for Jira at most this long
 // (site() and the lookups of one triage round); what lands later re-judges the rows.
@@ -484,7 +484,7 @@ function start(ctx, io = {}) {
     rebuild()
     // Grouping on or off changes every alert item's id (a group's `alert:<name>` against its thread
     // ids): a `sync`, so Inbox drops the old ids at once, rather than a diff of gone and new items.
-    // The share setting changes features() (content), which a caller reads again on each sync (L2, A11).
+    // The share setting changes features() (content), which a caller reads again on each sync (nothing else announces it).
     if ((cfg().alertGroupsInInbox !== groupsBefore || cfg().shareFullItems !== shareBefore) && told.started && !S.stopped) feedEmit('sync', feedSync())
     postState()
     if (signedIn()) void pollNow('settings', true)
@@ -1776,9 +1776,9 @@ function start(ctx, io = {}) {
     }
   }
 
-  // ---- content(id) of the inbox-feed (0.9.0, lib/content.js; Inbox's design-v2, spec review A1-A3, A9, A13, A39) ----
+  // ---- content(id) of the inbox-feed (0.9.0, lib/content.js; docs/design.md "Full items for other plugins") ----
 
-  // Another plugin's reads, on top of the polls: 1 at a time, 30 a minute, none waiting (A2).
+  // Another plugin's reads, on top of the polls: 1 at a time, 30 a minute, none waiting.
   const contentLimit = createLimiter({ concurrency: 1, perMinute: 30, queue: 0, what: 'content reads', now })
   let contentNotBefore = 0 // a 429 on a content read: none before this; the poll's backoff and S.error stay as they are
 
@@ -1790,13 +1790,13 @@ function start(ctx, io = {}) {
   async function feedContent(id) {
     await ready
     if (typeof id !== 'string' || !cfg().shareFullItems || !signedIn() || S.backoffMinutes || now() < contentNotBefore) return null
-    // A1: the rev as last told (an `item` or `sync`), not one built now: the caller asks for what it heard.
+    // The rev as last told (an `item` or `sync`), not one built now: the caller asks for what it heard.
     const item = told.sent.get(id)
     if (!item) return null
     return contentLimit.run(() => readContent(id, item.rev)).catch(() => null)
   }
 
-  /** The cached thread that holds message `rev`: the thread itself, or for an alert group the one of its threads (A39). */
+  /** The cached thread that holds message `rev`: the thread itself, or for an alert group the one of its threads (opening a group reads ten). */
   function threadOfRev(id, rev) {
     if (!id.startsWith(ALERT)) return id
     const row = rowOf(rowIdOfItem(id))
@@ -1837,7 +1837,7 @@ function start(ctx, io = {}) {
   /**
    * The newest message's pictures as FeedContent images, within what is left of the deadline (late ones
    * are left out, the text answers anyway). The mail window's image cache is read, never written: a first
-   * run over hundreds of mails would push out the window's own pictures (A9).
+   * run over hundreds of mails would push out the window's own pictures.
    */
   async function contentImages(raw, cids, signal, deadline) {
     const { wanted } = selectImages(C.imageParts(raw, cids), { max: C.MAX_IMAGES })
@@ -1852,7 +1852,7 @@ function start(ctx, io = {}) {
     })
     const out = []
     for (const a of r.assets) {
-      // A copy with its own ArrayBuffer (A9): structuredClone copies a Buffer's whole backing store, which for
+      // A copy with its own ArrayBuffer: structuredClone copies a Buffer's whole backing store, which for
       // a pooled Buffer holds other memory of this host. The mime is the sniffed one (gatherImages).
       const bytes = new Uint8Array(Buffer.from(a.dataUrl.slice(a.dataUrl.indexOf(',') + 1), 'base64'))
       if (bytes.byteLength <= MAX_IMAGE_BYTES) out.push({ mime: a.mime, bytes, ...(a.name ? { name: a.name } : {}) })

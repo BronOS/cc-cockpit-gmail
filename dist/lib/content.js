@@ -1,5 +1,5 @@
 'use strict'
-// `content(id)` of the inbox-feed (0.9.0; Inbox's design-v2 "content", spec review A1-A3, A7, A9, A39-A41):
+// `content(id)` of the inbox-feed (0.9.0; Inbox's design-v2 "content", docs/design.md "Full items for other plugins"):
 // a thread's messages as the text the mail window's reading layout shows, for another plugin (bronos.fm
 // writes a one-line summary of it). Pure: the host fetches the thread and the pictures.
 //
@@ -9,11 +9,11 @@
 //   footer, and where textToHtml folds a plain body's trailing quote. A plain-only message goes through
 //   textToHtml for the same fold. Known limits (README): a personal signature is not cut, nor a footer
 //   above a quote (foldFooter folds nothing then), and a sender's own <details> goes too.
-// - Caps (A3): a message 10,000 characters, cut at its end; then the oldest messages go whole until the
+// - Caps: a message 10,000 characters, cut at its end; then the oldest messages go whole until the
 //   total is at most 50,000, except the first (the thread's opening), which stays.
-// - `from`: the display name, else the address, at most 120 (A41); `self` marks the account's own
-//   messages (A7), so a summary can tell "he replied" from "they ask".
-// - Pictures (A9): the newest message's only, an inline one only when the kept text shows it (a reply
+// - `from`: the display name, else the address, at most 120; `self` marks the account's own
+//   messages, so a summary can tell "he replied" from "they ask".
+// - Pictures: the newest message's only, an inline one only when the kept text shows it (a reply
 //   carries the quoted mail's inline pictures as parts of its own), attached ones always.
 
 const { sanitizeHtml, htmlToText, textToHtml } = require('./sanitize')
@@ -61,7 +61,7 @@ function messageContent(raw, bodies) {
 }
 
 /**
- * The parts of FeedContent, oldest first, within the caps; null when no message has any text (A10).
+ * The parts of FeedContent, oldest first, within the caps; null when no message has any text (the caller then uses the item's title and preview).
  * @param {object[]} messages format=full messages, oldest first
  * @param {{ account?: string, bodies?: Map }} o `account`: the signed-in address (lower case)
  * @returns {{ parts: { from?: string, time?: number, self?: true, text: string }[], cids: Set<string> } | null}

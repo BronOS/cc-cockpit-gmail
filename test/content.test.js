@@ -1,6 +1,6 @@
 'use strict'
 // content.js (0.9.0): a message's reading text with quoted history and the sender's footer cut, the parts'
-// caps (spec review A3, A7, A41) and which pictures go with the newest message (A9).
+// caps, `from` and `self`, and which pictures go with the newest message (docs/design.md "Full items for other plugins").
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const C = require('../dist/lib/content')

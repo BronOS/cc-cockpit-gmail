@@ -33,8 +33,8 @@ const PLACE = Object.freeze({ kind: 'folder', name: 'Inbox' })
 const MAX_ID = 200 // the contract's id cap; an alert name may be 200 characters (util.MAX_ALERT_NAME) before `alert:`
 
 /**
- * `features()`: `content` (0.9.0, lib/content.js) while the setting `shareFullItems` is on (D5). The host
- * sends a `sync` when it changes (L2): nothing else tells a caller that features() changed.
+ * `features()`: `content` (0.9.0, lib/content.js) while the setting `shareFullItems` is on (the person's choice). The
+ * host sends a `sync` when it changes: nothing else tells a caller that features() changed.
  */
 function features(cfg) {
   return cfg && cfg.shareFullItems ? ['content'] : []

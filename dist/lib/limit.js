@@ -1,5 +1,5 @@
 'use strict'
-// A small limiter for `content(id)` of the inbox-feed (spec review A2): at most `concurrency` running and
+// A small limiter for `content(id)` of the inbox-feed (docs/design.md "Full items for other plugins"): at most `concurrency` running and
 // `perMinute` started in any 60 s; up to `queue` calls wait for a free slot, more are refused at once.
 // A copy of bronos.jira's createLimiter (lib/service.js); the plugins share no code. Content runs 1 at a
 // time, 30 a minute, queue 0: another plugin's busy call answers null rather than waiting.

@@ -679,7 +679,7 @@ test('alert groups: switching the setting is a sync with the other ids; off is t
 })
 
 
-// ---- content(id) (0.9.0; Inbox's design-v2 "content", spec review A1-A3, A7, A9, A11, A13, A39) ----
+// ---- content(id) (0.9.0; docs/design.md "Full items for other plugins") ----
 
 const b64 = (s) => Buffer.from(s).toString('base64url')
 /** The fake's full T.t1 (what Gmail answers now), its newest message (the item's rev) with this HTML body and these parts. */
@@ -811,7 +811,7 @@ test('content: a message newer than the told rev is left out (the poll is behind
   await b.h.stop()
 })
 
-test('content of an alert group: only the thread holding its rev\'s message is read (A39)', async () => {
+test('content of an alert group: only the thread holding its rev\'s message is read', async () => {
   const b = await signedIn()
   const item = (await b.feed.snapshot()).items.find((i) => i.id === 'alert:HighCPU')
   const before = fullReads(b).length
