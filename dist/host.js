@@ -1809,21 +1809,21 @@ function start(ctx, io = {}) {
     const ms = io.contentWaitMs === undefined ? CONTENT_WAIT_MS : io.contentWaitMs
     const deadline = Date.now() + ms
     const ctl = new AbortController()
-    const stop = () => ctl.abort()
-    const timer = setTimeout(stop, ms)
-    abort.signal.addEventListener('abort', stop)
+    const timer = setTimeout(() => ctl.abort(), ms)
+    // The deadline or the host's stop, whichever comes first (also when the host stopped already).
+    const signal = AbortSignal.any([abort.signal, ctl.signal])
     try {
       const tid = threadOfRev(id, rev)
       if (!tid) return null
-      const t = await loadThread(tid, ctl.signal)
-      if (ctl.signal.aborted) return null
+      const t = await loadThread(tid, signal)
+      if (signal.aborted) return null
       // Oldest first; what is newer than the rev's message is the next rev's (the poll is behind): left out.
       const at = t.messages.findIndex((m) => String(m.id) === rev)
       if (at < 0) return null
       const messages = t.messages.slice(0, at + 1)
       const c = C.contentParts(messages, { account: (S.cache && S.cache.account) || '', bodies: t.bodies })
       if (!c) return null
-      const images = await contentImages(messages[at], c.cids, ctl.signal, deadline)
+      const images = await contentImages(messages[at], c.cids, signal, deadline)
       return { rev, parts: c.parts, ...(images.length ? { images } : {}) }
     } catch (e) {
       if (e && e.kind === 'rate') contentNotBefore = now() + (e.retryAfter > 0 ? e.retryAfter * 1000 : CONTENT_RATE_MS)
@@ -1831,7 +1831,6 @@ function start(ctx, io = {}) {
       return null
     } finally {
       clearTimeout(timer)
-      abort.signal.removeEventListener('abort', stop)
     }
   }
 

@@ -815,9 +815,12 @@ test('content of an alert group: only the thread holding its rev\'s message is r
   const b = await signedIn()
   const item = (await b.feed.snapshot()).items.find((i) => i.id === 'alert:HighCPU')
   const before = fullReads(b).length
+  const group = b.h.S.view.lanes.flatMap((l) => l.rows).find((r) => r.kind === 'alert' && r.group.name === 'HighCPU').group
+  assert.ok(group.threadIds.length > 1, 'a group of several threads')
+  const holder = group.threadIds.find((tid) => b.gmail.threads[tid].messages.some((m) => m.id === item.rev))
   const c = await b.feed.content('alert:HighCPU')
   assert.equal(c.rev, item.rev)
-  assert.equal(fullReads(b).length - before, 1)
+  assert.deepEqual(fullReads(b).slice(before).map((x) => x.path.split('/').pop()), [holder])
   assert.ok(c.parts.length >= 1)
   await b.h.stop()
 })
@@ -838,5 +841,45 @@ test('the share setting: off leaves content out of features() and content answer
   assert.deepEqual(await b.feed.features(), ['content'])
   await b.h.S.polling
   assert.ok(await b.feed.content(T.t1))
+  await b.h.stop()
+})
+
+test('content: a picture over 700 KiB is left out, one of exactly 700 KiB kept', async () => {
+  const b = await signedIn()
+  newestBody(b, '<p>Two photos</p>', [pic('1', { mime: 'image/png', name: 'big.png', attached: true, data: picture('png', 716801) }), pic('2', { mime: 'image/png', name: 'max.png', attached: true, data: picture('png', 716800) })])
+  const c = await b.feed.content(T.t1)
+  assert.deepEqual(c.images.map((i) => [i.name, i.bytes.byteLength]), [['max.png', 716800]])
+  await b.h.stop()
+})
+
+test('content: a picture not downloaded by the deadline is left out and the text still answers', async () => {
+  const b = await signedIn({ io: { contentWaitMs: 100 }, gmail: { attachments: { '18f0a1b2c3d4e503': picture('jpeg') }, attachmentDelay: 400 } })
+  newestBody(b, '<p>The photo</p>', [pic('1', { mime: 'image/jpeg', name: 'a.jpg', attached: true })])
+  const c = await b.feed.content(T.t1)
+  assert.equal(c.parts[2].text, 'The photo')
+  assert.equal(c.images, undefined)
+  await b.h.stop()
+})
+
+test('content: the mail window\'s image cache is never written (a second read downloads again)', async () => {
+  const b = await signedIn({ gmail: { attachments: { '18f0a1b2c3d4e503': picture('jpeg') } } })
+  newestBody(b, '<p>The photo</p>', [pic('1', { mime: 'image/jpeg', name: 'a.jpg', attached: true })])
+  const downloads = () => b.gmail.calls.filter((x) => x.path.includes('/attachments/')).length
+  assert.equal((await b.feed.content(T.t1)).images.length, 1)
+  assert.equal((await b.feed.content(T.t1)).images.length, 1)
+  assert.equal(downloads(), 2)
+  await b.h.stop()
+})
+
+test('content: a 429 with Retry-After holds content reads that long', async () => {
+  let busy = false
+  const b = await signedIn({ gmail: { routes: (u) => (busy && u.searchParams.get('format') === 'full' ? json(fixture('error-429.json'), 429, { 'retry-after': '120' }) : null) } })
+  busy = true
+  assert.equal(await b.feed.content(T.t1), null)
+  busy = false
+  b.tick(60000)
+  assert.equal(await b.feed.content(T.t1), null, 'still held at 60 s')
+  b.tick(60000)
+  assert.ok(await b.feed.content(T.t1), 'free at 120 s')
   await b.h.stop()
 })

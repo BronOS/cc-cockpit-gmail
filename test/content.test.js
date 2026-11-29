@@ -84,10 +84,10 @@ test('contentParts: a message at most 10,000; over 50,000 in all the oldest go w
 
 test('imageParts: png, jpeg, gif, webp; an inline picture only when its cid is shown; attached ones always', () => {
   const m = message('m1', {
-    parts: [image('1', 'image/png', { cid: 'shown@x' }), image('2', 'image/png', { cid: 'quoted@x' }), image('3', 'image/jpeg', { name: 'photo.jpg', attached: true }), image('4', 'image/svg+xml', { name: 'x.svg', attached: true }), image('5', 'image/jpg', { name: 'y.jpg', attached: true })],
+    parts: [image('1', 'image/png', { cid: 'shown@x' }), image('2', 'image/png', { cid: 'quoted@x' }), image('3', 'image/jpeg', { name: 'photo.jpg', attached: true }), image('4', 'image/svg+xml', { name: 'x.svg', attached: true }), image('5', 'image/jpg', { name: 'y.jpg', attached: true }), image('6', 'image/gif', { name: 'z.gif', attached: true }), image('7', 'image/webp', { name: 'w.webp', attached: true }), image('8', 'image/bmp', { name: 'v.bmp', attached: true })],
   })
   const got = C.imageParts(m, new Set(['shown@x']))
-  assert.deepEqual(got.map((i) => i.partId), ['1', '3', '5'])
+  assert.deepEqual(got.map((i) => i.partId), ['1', '3', '5', '6', '7'])
   assert.ok(got.every((i) => i.messageId === 'm1'))
 })
 
