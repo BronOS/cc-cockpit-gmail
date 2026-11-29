@@ -126,9 +126,23 @@ test('G6: the snippet only when no body could be read; a body that is all quote 
 
 test('G7: an inline picture past the 10,000 cut is not sent', () => {
   const msgs = [message('m1', { html: `<p>${'word '.repeat(2500)}</p><p><img src="cid:late@x"></p>` })]
-  const r = C.contentParts(msgs, { pictures: 0 })
+  const r = C.contentParts(msgs)
   assert.ok(r.parts[0].text.length <= 10000)
   assert.deepEqual([...r.cids], [])
-  const short = C.contentParts([message('m1', { html: '<p>See <img src="cid:early@x"></p>' })], { pictures: 0 })
+  const short = C.contentParts([message('m1', { html: '<p>See <img src="cid:early@x"></p>' })])
   assert.deepEqual([...short.cids], ['early@x'])
+})
+
+test('contentParts: pictures go with the newest message still sent that the reader did not write', () => {
+  const at = (i, o) => message(`m${i}`, { at: i, ...o })
+  const mine = { from: 'Me <me@example.com>' }
+  const r = C.contentParts([at(1, { plain: 'opening' }), at(2, { html: '<p>chart <img src="cid:c@x"></p>' }), ...[3, 4, 5, 6, 7, 8].map((i) => at(i, { ...mine, plain: 'x'.repeat(10000) }))], { account: 'me@example.com' })
+  assert.ok(!r.parts.some((p) => p.text.startsWith('chart')), 'the cap dropped the chart message')
+  assert.equal(r.pictures, 0, 'the opening, still sent')
+  assert.deepEqual([...r.cids], [])
+  const s = C.contentParts([at(1, { plain: 'opening' }), at(2, { html: '<p>chart <img src="cid:c@x"></p>' }), at(3, { ...mine, plain: 'thanks' })], { account: 'me@example.com' })
+  assert.equal(s.pictures, 1)
+  assert.deepEqual([...s.cids], ['c@x'])
+  assert.equal(C.contentParts([at(1, { ...mine, plain: 'only mine' })], { account: 'me@example.com' }).pictures, -1)
+  assert.equal(C.contentParts([at(1, { plain: 'text' }), at(2, {})], {}).pictures, 1, 'an image-only message has no part to drop')
 })

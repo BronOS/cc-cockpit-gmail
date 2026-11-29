@@ -67,36 +67,40 @@ function messageContent(raw, bodies) {
 }
 
 /**
- * The parts of FeedContent, oldest first, within the caps; none when no message has any text.
+ * The parts of FeedContent, oldest first, within the caps; none when no message has any text. Then the
+ * message whose pictures go along: the newest one still sent (after the total cap: a message the cap
+ * dropped sends nothing, pictures included) that the person did not write (their own replies go in the
+ * text only). A message with no text has no part to drop and stays eligible (an image-only mail).
  * @param {object[]} messages format=full messages, oldest first
- * @param {{ account?: string, bodies?: Map, pictures?: number }} o `account`: the signed-in address (lower case);
- *   `pictures`: the index of the message whose pictures go along
- * @returns {{ parts: { from?: string, time?: number, self?: true, text: string }[], cids: Set<string> }}
- *   `cids`: those that message's sent text shows; none when its text was cut, since the cut may have
- *   removed where a picture stood (a picture's place in the text is not kept)
+ * @param {{ account?: string, bodies?: Map }} o `account`: the signed-in address (lower case)
+ * @returns {{ parts: { from?: string, time?: number, self?: true, text: string }[], pictures: number, cids: Set<string> }}
+ *   `pictures`: that message's index in `messages`, -1 for none; `cids`: those its sent text shows, none when
+ *   its text was cut, since the cut may have removed where a picture stood (a picture's place is not kept)
  */
 function contentParts(messages, o = {}) {
-  let cids = new Set()
-  let parts = []
+  let kept = [] // { i, part, cids, whole }
+  const mine = new Set()
+  const textless = []
   messages.forEach((raw, i) => {
     const m = compactMessage(raw)
     const c = messageContent(raw, o.bodies)
-    if (i === o.pictures && c.text.length <= PART_MAX) cids = c.cids
-    if (!c.text) return
+    if (o.account && m.address === o.account) mine.add(i)
+    if (!c.text) return void textless.push({ i, cids: c.cids, whole: true })
     const p = { text: cut(c.text, PART_MAX) }
     const from = cut(m.from || m.address, FROM_MAX)
     if (from) p.from = from
     if (m.at > 0) p.time = m.at
-    if (o.account && m.address === o.account) p.self = true
-    parts.push(p)
+    if (mine.has(i)) p.self = true
+    kept.push({ i, part: p, cids: c.cids, whole: c.text.length <= PART_MAX })
   })
-  let total = parts.reduce((n, p) => n + p.text.length, 0)
+  let total = kept.reduce((n, k) => n + k.part.text.length, 0)
   // The opening stays: what the thread is about. Each part is at most PART_MAX, so two always fit.
-  while (total > TOTAL_MAX && parts.length > 2) {
-    total -= parts[1].text.length
-    parts = [parts[0], ...parts.slice(2)]
+  while (total > TOTAL_MAX && kept.length > 2) {
+    total -= kept[1].part.text.length
+    kept = [kept[0], ...kept.slice(2)]
   }
-  return { parts, cids }
+  const pick = [...kept, ...textless].filter((k) => !mine.has(k.i)).sort((a, b) => b.i - a.i)[0]
+  return { parts: kept.map((k) => k.part), pictures: pick ? pick.i : -1, cids: pick && pick.whole ? pick.cids : new Set() }
 }
 
 /**

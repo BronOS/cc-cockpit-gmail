@@ -1067,3 +1067,22 @@ test('G9: long bodies are read only for the messages that are sent', async () =>
   assert.ok(!b.gmail.calls.some((x) => x.path.includes(`/messages/${newer.id}/`)), 'no read for a message after the rev')
   await b.h.stop()
 })
+
+test('round 2: no pictures from a message the 50,000 cap dropped; they come from the newest still sent', async () => {
+  const b = await fed()
+  newestBody(b, '<p>The chart</p>', [pic('1', { mime: 'image/png', name: 'chart.png', attached: true, data: whole('png') })])
+  const t = b.gmail.threads[T.t1]
+  const base = Number(t.messages[2].internalDate)
+  for (let i = 0; i < 6; i++) {
+    const mine = structuredClone(t.messages[1]) // Me <me@example.com>
+    mine.id = `18f0a1b2c3d4e5d${i}`
+    mine.internalDate = String(base + (i + 1) * 60000)
+    const text = `reply ${i} `.repeat(1200)
+    mine.payload = { partId: '', mimeType: 'text/plain', filename: '', headers: mine.payload.headers, body: { size: text.length, data: b64(text) } }
+    t.messages.push(mine)
+  }
+  const c = await b.feed.content(T.t1)
+  assert.ok(!c.parts.some((p) => p.text === 'The chart'), 'the chart message is dropped by the cap')
+  assert.equal(c.images, undefined, 'and so are its pictures')
+  await b.h.stop()
+})

@@ -438,7 +438,8 @@ an annotator such as bronos.fm, which summarises an item on the Mac. Here (`lib/
   10,000 characters, 50,000 in all, the oldest dropped first but the thread's first message kept. `from` the
   display name else the address (120), `time`, `self` for the account's own messages. No text at all (an
   empty mail) is `parts: []`, never null: null means "not now" and is asked again.
-- **Pictures**: the newest sent message's that the person did not write (their own replies go in the text only),
+- **Pictures**: the newest message still sent (after the 50,000 cap: a dropped message sends no pictures) that
+  the person did not write (their own replies go in the text only),
   an inline one only when the kept text shows its cid (a reply carries the quoted mail's pictures as its own
   parts) and that message's text was not cut at 10,000 (the cut may have removed where a picture stood), at most 4 through `selectImages` / `gatherImages` (700 KiB, the magic
   bytes decide the type), each also checked at its end (`complete`: PNG's IEND, JPEG's FF D9, GIF's 3B, WebP's

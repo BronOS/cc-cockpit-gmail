@@ -1864,13 +1864,11 @@ function start(ctx, io = {}) {
       // Oldest first, up to the rev's message: what others wrote after it is the next rev's (the poll is
       // behind); the person's own later replies stay (what they answered is part of what the item wants).
       const messages = t.messages.filter((m, i) => i <= at || mine(m))
-      // The pictures of the newest kept message the person did not write (theirs go in the text only).
-      let pictures = -1
-      for (let i = messages.length - 1; i >= 0 && pictures < 0; i--) if (!mine(messages[i])) pictures = i
       const bodies = await bigBodies(messages, signal, { content: true })
       if (moved()) return null
-      const c = C.contentParts(messages, { account, bodies, pictures })
-      const images = pictures < 0 ? [] : await contentImages(messages[pictures], c.cids, signal, deadline)
+      // The pictures go with the newest message still sent that the person did not write (contentParts).
+      const c = C.contentParts(messages, { account, bodies })
+      const images = c.pictures < 0 ? [] : await contentImages(messages[c.pictures], c.cids, signal, deadline)
       if (moved()) return null
       return { rev, parts: c.parts, ...(images.length ? { images } : {}) }
     } catch (e) {
