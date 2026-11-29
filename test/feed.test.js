@@ -696,6 +696,16 @@ function whole(type, size = 64) {
   if (type === 'webp') buf.writeUInt32LE(buf.length - 8, 4)
   return buf
 }
+/**
+ * Signed in and T.t1 told (an `item` or a `sync` holding it): content answers only for a rev it
+ * told, and after a sign-in the host tells only once the label names are read (emitWithLabels), so asking
+ * straight after signedIn() raced that read and got null now and then under load.
+ */
+async function fed(opts) {
+  const b = await signedIn(opts)
+  await until(() => events(b).some((e) => (e.event === 'item' && e.data.id === T.t1) || (e.event === 'sync' && e.data.items.some((i) => i.id === T.t1))))
+  return b
+}
 const fullReads = (b) => b.gmail.calls.filter((c) => /\/threads\/[A-Za-z0-9_-]+$/.test(c.path) && c.url.includes('format=full'))
 const pic = (partId, o) => ({
   partId,
@@ -706,7 +716,7 @@ const pic = (partId, o) => ({
 })
 
 test('content: the thread for the rev Inbox was told, oldest first, the reader\'s own message marked, the reply\'s quote gone', async () => {
-  const b = await signedIn()
+  const b = await fed()
   newestBody(b, '<div>Please confirm the key rotation by Friday.</div><div class="gmail_quote">On Mon, Me wrote:<blockquote>Sure, working on it.</blockquote></div>')
   const item = (await b.feed.snapshot()).items.find((i) => i.id === T.t1)
   const c = await b.feed.content(T.t1)
@@ -722,7 +732,7 @@ test('content: the thread for the rev Inbox was told, oldest first, the reader\'
 })
 
 test('content: the sender\'s footer is cut', async () => {
-  const b = await signedIn()
+  const b = await fed()
   newestBody(b, '<div>The Q4 plan is attached; please review it before the meeting.</div><div>You are receiving this email because you subscribed. <a href="https://news.example.com/u">Unsubscribe</a></div>')
   const c = await b.feed.content(T.t1)
   assert.equal(c.parts[2].text, 'The Q4 plan is attached; please review it before the meeting.')
@@ -730,7 +740,7 @@ test('content: the sender\'s footer is cut', async () => {
 })
 
 test('content: the newest message\'s pictures, at most 4, bytes checked and copied; one only the quote shows left out; no remote picture fetched', async () => {
-  const b = await signedIn({ gmail: { attachments: { '18f0a1b2c3d4e503': whole('jpeg') } } })
+  const b = await fed({ gmail: { attachments: { '18f0a1b2c3d4e503': whole('jpeg') } } })
   newestBody(b, '<p>The chart <img src="cid:chart@acme"> and <img src="https://tracker.example.com/p.png" alt="logo"></p><div class="gmail_quote"><blockquote>old <img src="cid:old@acme"></blockquote></div>', [
     pic('1', { mime: 'image/png', cid: 'chart@acme', data: whole('png') }),
     pic('2', { mime: 'image/png', cid: 'old@acme', data: whole('png') }),
@@ -754,7 +764,7 @@ test('content: the newest message\'s pictures, at most 4, bytes checked and copi
 })
 
 test('content answers null for an id it never told, a bad id, signed out and while the poll backs off, without reading Gmail', async () => {
-  const b = await signedIn()
+  const b = await fed()
   const before = fullReads(b).length
   assert.equal(await b.feed.content('18f0a1b2c3d4e5ff'), null)
   assert.equal(await b.feed.content(42), null)
@@ -772,7 +782,7 @@ test('content answers null for an id it never told, a bad id, signed out and whi
 
 test('content: a 429 answers null and holds content reads for 60 s; the poll\'s backoff, error and sync state stay', async () => {
   let busy = false
-  const b = await signedIn({ gmail: { routes: (u) => (busy && u.searchParams.get('format') === 'full' ? json(fixture('error-429.json'), 429) : null) } })
+  const b = await fed({ gmail: { routes: (u) => (busy && u.searchParams.get('format') === 'full' ? json(fixture('error-429.json'), 429) : null) } })
   await new Promise((r) => setTimeout(r, 30))
   const syncs = lastOf(b, 'sync').length
   busy = true
@@ -789,7 +799,7 @@ test('content: a 429 answers null and holds content reads for 60 s; the poll\'s 
 
 test('content: one at a time (a call meanwhile is null), past the deadline null, at most 30 started a minute', async () => {
   let hold = false
-  const b = await signedIn({ io: { contentWaitMs: 100 }, gmail: { routes: (u, init) => (hold && u.searchParams.get('format') === 'full' ? new Promise((_, rej) => init.signal.addEventListener('abort', () => rej(new Error('aborted')))) : null) } })
+  const b = await fed({ io: { contentWaitMs: 100 }, gmail: { routes: (u, init) => (hold && u.searchParams.get('format') === 'full' ? new Promise((_, rej) => init.signal.addEventListener('abort', () => rej(new Error('aborted')))) : null) } })
   hold = true
   const first = b.feed.content(T.t1)
   assert.equal(await b.feed.content(T.t1), null, 'busy')
@@ -803,7 +813,7 @@ test('content: one at a time (a call meanwhile is null), past the deadline null,
 })
 
 test('content: a message newer than the told rev is left out (the poll is behind); the rev\'s message gone is null', async () => {
-  const b = await signedIn()
+  const b = await fed()
   const t = b.gmail.threads[T.t1]
   const rev = t.messages[t.messages.length - 1].id
   const newer = structuredClone(t.messages[t.messages.length - 1])
@@ -819,7 +829,7 @@ test('content: a message newer than the told rev is left out (the poll is behind
 })
 
 test('content of an alert group: only the thread holding its rev\'s message is read', async () => {
-  const b = await signedIn()
+  const b = await fed()
   const item = (await b.feed.snapshot()).items.find((i) => i.id === 'alert:HighCPU')
   const before = fullReads(b).length
   const group = b.h.S.view.lanes.flatMap((l) => l.rows).find((r) => r.kind === 'alert' && r.group.name === 'HighCPU').group
@@ -833,7 +843,7 @@ test('content of an alert group: only the thread holding its rev\'s message is r
 })
 
 test('the share setting: off leaves content out of features() and content answers null; each change is a sync', async () => {
-  const b = await signedIn()
+  const b = await fed()
   await new Promise((r) => setTimeout(r, 30))
   const n = lastOf(b, 'sync').length
   await b.ctx.changeSettings({ alertSenders: ['alerts@example.com'], shareFullItems: false })
@@ -852,7 +862,7 @@ test('the share setting: off leaves content out of features() and content answer
 })
 
 test('content: a picture over 700 KiB is left out, one of exactly 700 KiB kept', async () => {
-  const b = await signedIn()
+  const b = await fed()
   newestBody(b, '<p>Two photos</p>', [pic('1', { mime: 'image/png', name: 'big.png', attached: true, data: whole('png', 716801) }), pic('2', { mime: 'image/png', name: 'max.png', attached: true, data: whole('png', 716800) })])
   const c = await b.feed.content(T.t1)
   assert.deepEqual(c.images.map((i) => [i.name, i.bytes.byteLength]), [['max.png', 716800]])
@@ -860,7 +870,7 @@ test('content: a picture over 700 KiB is left out, one of exactly 700 KiB kept',
 })
 
 test('content: a picture not downloaded by the deadline is left out and the text still answers', async () => {
-  const b = await signedIn({ io: { contentWaitMs: 100 }, gmail: { attachments: { '18f0a1b2c3d4e503': whole('jpeg') }, attachmentDelay: 400 } })
+  const b = await fed({ io: { contentWaitMs: 100 }, gmail: { attachments: { '18f0a1b2c3d4e503': whole('jpeg') }, attachmentDelay: 400 } })
   newestBody(b, '<p>The photo</p>', [pic('1', { mime: 'image/jpeg', name: 'a.jpg', attached: true })])
   const c = await b.feed.content(T.t1)
   assert.equal(c.parts[2].text, 'The photo')
@@ -869,7 +879,7 @@ test('content: a picture not downloaded by the deadline is left out and the text
 })
 
 test('content: the mail window\'s image cache is never written (a second read downloads again)', async () => {
-  const b = await signedIn({ gmail: { attachments: { '18f0a1b2c3d4e503': whole('jpeg') } } })
+  const b = await fed({ gmail: { attachments: { '18f0a1b2c3d4e503': whole('jpeg') } } })
   newestBody(b, '<p>The photo</p>', [pic('1', { mime: 'image/jpeg', name: 'a.jpg', attached: true })])
   const downloads = () => b.gmail.calls.filter((x) => x.path.includes('/attachments/')).length
   assert.equal((await b.feed.content(T.t1)).images.length, 1)
@@ -880,7 +890,7 @@ test('content: the mail window\'s image cache is never written (a second read do
 
 test('content: a 429 with Retry-After holds content reads that long', async () => {
   let busy = false
-  const b = await signedIn({ gmail: { routes: (u) => (busy && u.searchParams.get('format') === 'full' ? json(fixture('error-429.json'), 429, { 'retry-after': '120' }) : null) } })
+  const b = await fed({ gmail: { routes: (u) => (busy && u.searchParams.get('format') === 'full' ? json(fixture('error-429.json'), 429, { 'retry-after': '120' }) : null) } })
   busy = true
   assert.equal(await b.feed.content(T.t1), null)
   busy = false
@@ -892,7 +902,7 @@ test('content: a 429 with Retry-After holds content reads that long', async () =
 })
 
 test('content: a picture cut off at its end is dropped alone, whole ones of every type kept', async () => {
-  const b = await signedIn()
+  const b = await fed()
   const cutOff = (buf, n = 1) => buf.subarray(0, buf.length - n)
   newestBody(b, '<p>Screenshots</p>', [
     pic('1', { mime: 'image/png', name: 'cut.png', attached: true, data: cutOff(whole('png')) }),
@@ -915,7 +925,7 @@ test('content: a picture cut off at its end is dropped alone, whole ones of ever
 })
 
 test('content: a mail with no text at all is no parts (not null, which means "not now"); its pictures still come', async () => {
-  const b = await signedIn()
+  const b = await fed()
   for (const m of b.gmail.threads[T.t1].messages) {
     m.snippet = ''
     m.payload = { partId: '', mimeType: 'multipart/mixed', filename: '', headers: m.payload.headers, body: { size: 0 }, parts: [] }
