@@ -386,7 +386,8 @@ needs cc-cockpit 0.10.0, and the toolbar buttons below need an app with `ctx.ove
 each as the text the mail window's reader shows with the **quoted history and the sender's footer cut**
 (the folds the reader puts behind "Quoted text" and "Sender's footer"), your own messages marked `self`,
 and the pictures of the newest message (at most 4, png, jpeg, gif or webp, 700 KiB each; an inline one
-only when the kept text shows it). An alert group gives the thread holding its newest alert. Caps: 10,000
+only when the kept text shows it; a picture cut off at its end is left out). A mail with no text at all
+gives no parts (its pictures may still come). An alert group gives the thread holding its newest alert. Caps: 10,000
 characters a message, 50,000 in all (the oldest go first, the thread's first message stays). It answers
 null for an id it did not send, signed out, while Gmail is busy (the polls back off, or a 429 on these
 reads: then none for a minute), after 20 s, past 1 read at a time or 30 a minute, and with the setting

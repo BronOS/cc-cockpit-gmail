@@ -1785,7 +1785,8 @@ function start(ctx, io = {}) {
   /**
    * `content(id)`: the thread's text and its newest message's pictures, for the rev Inbox was last told,
    * or null (not an item, setting off, signed out, Gmail busy, past the deadline, the rev's message not
-   * there any more). Never rejects; the caller retries later.
+   * there any more): null is "not now", the caller retries later. A mail with no text is `parts: []`.
+   * Never rejects.
    */
   async function feedContent(id) {
     await ready
@@ -1822,7 +1823,6 @@ function start(ctx, io = {}) {
       if (at < 0) return null
       const messages = t.messages.slice(0, at + 1)
       const c = C.contentParts(messages, { account: (S.cache && S.cache.account) || '', bodies: t.bodies })
-      if (!c) return null
       const images = await contentImages(messages[at], c.cids, signal, deadline)
       return { rev, parts: c.parts, ...(images.length ? { images } : {}) }
     } catch (e) {
@@ -1855,7 +1855,7 @@ function start(ctx, io = {}) {
       // A copy with its own ArrayBuffer: structuredClone copies a Buffer's whole backing store, which for
       // a pooled Buffer holds other memory of this host. The mime is the sniffed one (gatherImages).
       const bytes = new Uint8Array(Buffer.from(a.dataUrl.slice(a.dataUrl.indexOf(',') + 1), 'base64'))
-      if (bytes.byteLength <= MAX_IMAGE_BYTES) out.push({ mime: a.mime, bytes, ...(a.name ? { name: a.name } : {}) })
+      if (bytes.byteLength <= MAX_IMAGE_BYTES && C.complete(bytes, a.mime)) out.push({ mime: a.mime, bytes, ...(a.name ? { name: a.name } : {}) })
     }
     return out
   }

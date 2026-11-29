@@ -5,6 +5,7 @@ const test = require('node:test')
 const assert = require('node:assert/strict')
 const C = require('../dist/lib/content')
 const { htmlToText } = require('../dist/lib/sanitize')
+const { picture } = require('./fakes')
 
 const b64 = (s) => Buffer.from(s).toString('base64url')
 const part = (mime, text, extra = {}) => ({ partId: extra.partId || '0', mimeType: mime, filename: '', headers: [{ name: 'Content-Type', value: `${mime}; charset="UTF-8"` }], body: { size: text.length, data: b64(text) } })
@@ -73,13 +74,13 @@ test('contentParts: oldest first, from (name, else address, at most 120), time, 
   assert.deepEqual(r, structuredClone(r), 'plain data')
 })
 
-test('contentParts: a message at most 10,000; over 50,000 in all the oldest go whole, except the first; no text at all is null', () => {
+test('contentParts: a message at most 10,000; over 50,000 in all the oldest go whole, except the first; no text at all is no parts', () => {
   const big = (i) => message(`m${i}`, { plain: `${i} `.repeat(8000), at: i })
   const r = C.contentParts(Array.from({ length: 9 }, (_, i) => big(i + 1)))
   for (const p of r.parts) assert.ok(p.text.length <= 10000)
   assert.ok(r.parts.reduce((n, p) => n + p.text.length, 0) <= 50000)
   assert.deepEqual(r.parts.map((p) => p.time), [1, 6, 7, 8, 9], 'the opening kept, then the newest')
-  assert.equal(C.contentParts([message('m1', {}), message('m2', { html: '<p></p>' })]), null)
+  assert.deepEqual(C.contentParts([message('m1', {}), message('m2', { html: '<p></p>' })]).parts, [])
 })
 
 test('imageParts: png, jpeg, gif, webp; an inline picture only when its cid is shown; attached ones always', () => {
@@ -97,4 +98,23 @@ test('htmlToText: cut leaves every <details> out and reports the pictures kept; 
   assert.equal(htmlToText(html, { cut: true, assets }), 'keep')
   assert.deepEqual([...assets], ['a1'])
   assert.equal(htmlToText(html), 'keep\n\nQuoted text\nold')
+})
+
+test('complete: each format checked at its end; a cut-off one fails', () => {
+  const png = Buffer.concat([picture('png', 40), Buffer.from([0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82])])
+  assert.equal(C.complete(new Uint8Array(png), 'image/png'), true)
+  assert.equal(C.complete(new Uint8Array(png.subarray(0, png.length - 1)), 'image/png'), false)
+  const jpeg = Buffer.concat([picture('jpeg', 40), Buffer.from([0xff, 0xd9])])
+  assert.equal(C.complete(new Uint8Array(jpeg), 'image/jpeg'), true)
+  assert.equal(C.complete(new Uint8Array(jpeg.subarray(0, 30)), 'image/jpeg'), false)
+  assert.equal(C.complete(new Uint8Array(Buffer.concat([picture('gif', 40), Buffer.from([0x3b])])), 'image/gif'), true)
+  assert.equal(C.complete(new Uint8Array(picture('gif', 40)), 'image/gif'), false)
+  const webp = picture('webp', 40)
+  webp.writeUInt32LE(32, 4)
+  assert.equal(C.complete(new Uint8Array(webp), 'image/webp'), true)
+  assert.equal(C.complete(new Uint8Array(webp.subarray(0, 39)), 'image/webp'), false)
+  assert.equal(C.complete(new Uint8Array(png), 'image/svg+xml'), false)
+  // A view into a bigger buffer is read where it starts and ends.
+  const pool = Buffer.concat([Buffer.alloc(5), jpeg, Buffer.alloc(5)])
+  assert.equal(C.complete(new Uint8Array(pool.buffer, pool.byteOffset + 5, jpeg.length), 'image/jpeg'), true)
 })

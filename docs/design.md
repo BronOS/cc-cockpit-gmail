@@ -434,10 +434,12 @@ an annotator such as bronos.fm, which summarises an item on the Mac. Here (`lib/
   `<details>`: the quoted-history and footer folds. So the cut is exactly the window's folds, with their limits
   (no personal signatures; no footer above quoted history; a mail's own `<details>` goes too). A message at most
   10,000 characters, 50,000 in all, the oldest dropped first but the thread's first message kept. `from` the
-  display name else the address (120), `time`, `self` for the account's own messages.
+  display name else the address (120), `time`, `self` for the account's own messages. No text at all (an
+  empty mail) is `parts: []`, never null: null means "not now" and is asked again.
 - **Pictures**: the newest message's, an inline one only when the kept text shows its cid (a reply carries the
   quoted mail's pictures as its own parts), at most 4 through `selectImages` / `gatherImages` (700 KiB, the magic
-  bytes decide the type), each a fresh `Uint8Array` (a pooled Buffer's backing store would carry other memory
+  bytes decide the type), each also checked at its end (`complete`: PNG's IEND, JPEG's FF D9, GIF's 3B, WebP's
+  RIFF size; a cut-off picture made the model describe what was not there; the mail window does not check this), each a fresh `Uint8Array` (a pooled Buffer's backing store would carry other memory
   through `structuredClone`). The mail window's image cache is read, never written (a first run would push
   its pictures out). Remote pictures never.
 - **Bounds**: 1 at a time, 30 started a minute, nothing waits (`lib/limit.js`, bronos.jira's limiter); 20 s for

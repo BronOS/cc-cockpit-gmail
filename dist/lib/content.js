@@ -14,7 +14,11 @@
 // - `from`: the display name, else the address, at most 120; `self` marks the account's own
 //   messages, so a summary can tell "he replied" from "they ask".
 // - Pictures: the newest message's only, an inline one only when the kept text shows it (a reply
-//   carries the quoted mail's inline pictures as parts of its own), attached ones always.
+//   carries the quoted mail's inline pictures as parts of its own), attached ones always; each checked at
+//   both ends (`complete`), since a cut-off picture made the model describe what was not there (a
+//   truncated PNG read as "a black screen").
+// - No text at all (an empty mail) is `parts: []`, not null: null means "not now, ask again", and an
+//   empty mail would be asked about forever. The caller makes its line from the title and preview.
 
 const { sanitizeHtml, htmlToText, textToHtml } = require('./sanitize')
 const { walkMessage } = require('./mime')
@@ -61,10 +65,10 @@ function messageContent(raw, bodies) {
 }
 
 /**
- * The parts of FeedContent, oldest first, within the caps; null when no message has any text (the caller then uses the item's title and preview).
+ * The parts of FeedContent, oldest first, within the caps; none when no message has any text.
  * @param {object[]} messages format=full messages, oldest first
  * @param {{ account?: string, bodies?: Map }} o `account`: the signed-in address (lower case)
- * @returns {{ parts: { from?: string, time?: number, self?: true, text: string }[], cids: Set<string> } | null}
+ * @returns {{ parts: { from?: string, time?: number, self?: true, text: string }[], cids: Set<string> }}
  *   `cids`: those the newest message's text shows
  */
 function contentParts(messages, o = {}) {
@@ -82,7 +86,6 @@ function contentParts(messages, o = {}) {
     if (o.account && m.address === o.account) p.self = true
     parts.push(p)
   })
-  if (!parts.length) return null
   let total = parts.reduce((n, p) => n + p.text.length, 0)
   // The opening stays: what the thread is about. Each part is at most PART_MAX, so two always fit.
   while (total > TOTAL_MAX && parts.length > 2) {
@@ -105,4 +108,23 @@ function imageParts(raw, cids) {
     .map((i) => ({ ...i, name: cut(i.name, NAME_MAX), messageId: String(raw.id), at }))
 }
 
-module.exports = { messageContent, contentParts, imageParts, PART_MAX, TOTAL_MAX, FROM_MAX, MAX_IMAGES }
+const PNG_END = Buffer.from([0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82]) // the IEND chunk's type and CRC
+
+/**
+ * Whether a picture's bytes end the way its format ends (its start is images.sniff's): PNG with the IEND
+ * chunk, JPEG with FF D9, GIF with 3B, WebP with a RIFF size of the whole file. Only here: the mail window
+ * keeps drawing what the browser can draw of a cut-off picture.
+ * @param {Uint8Array} bytes
+ * @param {string} mime the sniffed type
+ */
+function complete(bytes, mime) {
+  const b = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  const n = b.length
+  if (mime === 'image/png') return n >= 8 && b.subarray(n - 8).equals(PNG_END)
+  if (mime === 'image/jpeg') return n >= 2 && b[n - 2] === 0xff && b[n - 1] === 0xd9
+  if (mime === 'image/gif') return n >= 1 && b[n - 1] === 0x3b
+  if (mime === 'image/webp') return n >= 12 && b.readUInt32LE(4) === n - 8
+  return false
+}
+
+module.exports = { messageContent, contentParts, imageParts, complete, PART_MAX, TOTAL_MAX, FROM_MAX, MAX_IMAGES }

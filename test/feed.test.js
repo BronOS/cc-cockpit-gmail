@@ -689,6 +689,13 @@ function newestBody(b, html, extra = []) {
   m.payload = { partId: '', mimeType: 'multipart/related', filename: '', headers: m.payload.headers, body: { size: 0 }, parts: [{ partId: '0', mimeType: 'text/html', filename: '', headers: [{ name: 'Content-Type', value: 'text/html; charset="UTF-8"' }], body: { size: html.length, data: b64(html) } }, ...extra] }
   return m
 }
+/** A picture that is whole at both ends (the content check), `size` bytes. */
+function whole(type, size = 64) {
+  const tail = { png: Buffer.from([0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82]), jpeg: Buffer.from([0xff, 0xd9]), gif: Buffer.from([0x3b]), webp: Buffer.alloc(0) }[type]
+  const buf = Buffer.concat([picture(type, size - tail.length), tail])
+  if (type === 'webp') buf.writeUInt32LE(buf.length - 8, 4)
+  return buf
+}
 const fullReads = (b) => b.gmail.calls.filter((c) => /\/threads\/[A-Za-z0-9_-]+$/.test(c.path) && c.url.includes('format=full'))
 const pic = (partId, o) => ({
   partId,
@@ -723,14 +730,14 @@ test('content: the sender\'s footer is cut', async () => {
 })
 
 test('content: the newest message\'s pictures, at most 4, bytes checked and copied; one only the quote shows left out; no remote picture fetched', async () => {
-  const b = await signedIn({ gmail: { attachments: { '18f0a1b2c3d4e503': picture('jpeg') } } })
+  const b = await signedIn({ gmail: { attachments: { '18f0a1b2c3d4e503': whole('jpeg') } } })
   newestBody(b, '<p>The chart <img src="cid:chart@acme"> and <img src="https://tracker.example.com/p.png" alt="logo"></p><div class="gmail_quote"><blockquote>old <img src="cid:old@acme"></blockquote></div>', [
-    pic('1', { mime: 'image/png', cid: 'chart@acme', data: picture('png') }),
-    pic('2', { mime: 'image/png', cid: 'old@acme', data: picture('png') }),
+    pic('1', { mime: 'image/png', cid: 'chart@acme', data: whole('png') }),
+    pic('2', { mime: 'image/png', cid: 'old@acme', data: whole('png') }),
     pic('3', { mime: 'image/jpeg', name: 'a.jpg', attached: true }),
-    pic('4', { mime: 'image/gif', name: 'b.gif', attached: true, data: picture('gif') }),
+    pic('4', { mime: 'image/gif', name: 'b.gif', attached: true, data: whole('gif') }),
     pic('5', { mime: 'image/png', name: 'fake.png', attached: true, data: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"></svg>') }),
-    pic('6', { mime: 'image/webp', name: 'c.webp', attached: true, data: picture('webp') }),
+    pic('6', { mime: 'image/webp', name: 'c.webp', attached: true, data: whole('webp') }),
   ])
   const c = await b.feed.content(T.t1)
   // Four chosen (the shown inline one first, then attached in order); the fake PNG is dropped alone.
@@ -740,7 +747,7 @@ test('content: the newest message\'s pictures, at most 4, bytes checked and copi
     assert.equal(Object.getPrototypeOf(i.bytes), Uint8Array.prototype, 'a Uint8Array, not a Buffer')
     assert.equal(i.bytes.buffer.byteLength, i.bytes.byteLength, 'its own ArrayBuffer')
   }
-  assert.deepEqual(Buffer.from(c.images[1].bytes), picture('jpeg'))
+  assert.deepEqual(Buffer.from(c.images[1].bytes), whole('jpeg'))
   assert.ok(c.parts[2].text.startsWith('The chart'))
   assert.ok(!b.gmail.calls.some((x) => x.url.includes('tracker.example.com')), 'no remote picture')
   await b.h.stop()
@@ -846,14 +853,14 @@ test('the share setting: off leaves content out of features() and content answer
 
 test('content: a picture over 700 KiB is left out, one of exactly 700 KiB kept', async () => {
   const b = await signedIn()
-  newestBody(b, '<p>Two photos</p>', [pic('1', { mime: 'image/png', name: 'big.png', attached: true, data: picture('png', 716801) }), pic('2', { mime: 'image/png', name: 'max.png', attached: true, data: picture('png', 716800) })])
+  newestBody(b, '<p>Two photos</p>', [pic('1', { mime: 'image/png', name: 'big.png', attached: true, data: whole('png', 716801) }), pic('2', { mime: 'image/png', name: 'max.png', attached: true, data: whole('png', 716800) })])
   const c = await b.feed.content(T.t1)
   assert.deepEqual(c.images.map((i) => [i.name, i.bytes.byteLength]), [['max.png', 716800]])
   await b.h.stop()
 })
 
 test('content: a picture not downloaded by the deadline is left out and the text still answers', async () => {
-  const b = await signedIn({ io: { contentWaitMs: 100 }, gmail: { attachments: { '18f0a1b2c3d4e503': picture('jpeg') }, attachmentDelay: 400 } })
+  const b = await signedIn({ io: { contentWaitMs: 100 }, gmail: { attachments: { '18f0a1b2c3d4e503': whole('jpeg') }, attachmentDelay: 400 } })
   newestBody(b, '<p>The photo</p>', [pic('1', { mime: 'image/jpeg', name: 'a.jpg', attached: true })])
   const c = await b.feed.content(T.t1)
   assert.equal(c.parts[2].text, 'The photo')
@@ -862,7 +869,7 @@ test('content: a picture not downloaded by the deadline is left out and the text
 })
 
 test('content: the mail window\'s image cache is never written (a second read downloads again)', async () => {
-  const b = await signedIn({ gmail: { attachments: { '18f0a1b2c3d4e503': picture('jpeg') } } })
+  const b = await signedIn({ gmail: { attachments: { '18f0a1b2c3d4e503': whole('jpeg') } } })
   newestBody(b, '<p>The photo</p>', [pic('1', { mime: 'image/jpeg', name: 'a.jpg', attached: true })])
   const downloads = () => b.gmail.calls.filter((x) => x.path.includes('/attachments/')).length
   assert.equal((await b.feed.content(T.t1)).images.length, 1)
@@ -881,5 +888,43 @@ test('content: a 429 with Retry-After holds content reads that long', async () =
   assert.equal(await b.feed.content(T.t1), null, 'still held at 60 s')
   b.tick(60000)
   assert.ok(await b.feed.content(T.t1), 'free at 120 s')
+  await b.h.stop()
+})
+
+test('content: a picture cut off at its end is dropped alone, whole ones of every type kept', async () => {
+  const b = await signedIn()
+  const cutOff = (buf, n = 1) => buf.subarray(0, buf.length - n)
+  newestBody(b, '<p>Screenshots</p>', [
+    pic('1', { mime: 'image/png', name: 'cut.png', attached: true, data: cutOff(whole('png')) }),
+    pic('2', { mime: 'image/png', name: 'ok.png', attached: true, data: whole('png') }),
+    pic('3', { mime: 'image/jpeg', name: 'cut.jpg', attached: true, data: cutOff(whole('jpeg')) }),
+    pic('4', { mime: 'image/webp', name: 'ok.webp', attached: true, data: whole('webp') }),
+  ])
+  let c = await b.feed.content(T.t1)
+  assert.deepEqual(c.images.map((i) => i.name), ['ok.png', 'ok.webp'])
+  newestBody(b, '<p>More</p>', [
+    pic('1', { mime: 'image/gif', name: 'cut.gif', attached: true, data: cutOff(whole('gif')) }),
+    pic('2', { mime: 'image/gif', name: 'ok.gif', attached: true, data: whole('gif') }),
+    pic('3', { mime: 'image/webp', name: 'cut.webp', attached: true, data: cutOff(whole('webp'), 4) }),
+    pic('4', { mime: 'image/jpeg', name: 'ok.jpg', attached: true, data: whole('jpeg') }),
+  ])
+  c = await b.feed.content(T.t1)
+  assert.deepEqual(c.images.map((i) => i.name), ['ok.gif', 'ok.jpg'])
+  assert.equal(c.parts[2].text, 'More', 'the text kept')
+  await b.h.stop()
+})
+
+test('content: a mail with no text at all is no parts (not null, which means "not now"); its pictures still come', async () => {
+  const b = await signedIn()
+  for (const m of b.gmail.threads[T.t1].messages) {
+    m.snippet = ''
+    m.payload = { partId: '', mimeType: 'multipart/mixed', filename: '', headers: m.payload.headers, body: { size: 0 }, parts: [] }
+  }
+  const last = b.gmail.threads[T.t1].messages.at(-1)
+  last.payload.parts.push(pic('1', { mime: 'image/png', name: 'only.png', attached: true, data: whole('png') }))
+  const c = await b.feed.content(T.t1)
+  assert.equal(c.rev, last.id)
+  assert.deepEqual(c.parts, [])
+  assert.deepEqual(c.images.map((i) => i.name), ['only.png'])
   await b.h.stop()
 })
