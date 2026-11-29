@@ -118,3 +118,17 @@ test('complete: each format checked at its end; a cut-off one fails', () => {
   const pool = Buffer.concat([Buffer.alloc(5), jpeg, Buffer.alloc(5)])
   assert.equal(C.complete(new Uint8Array(pool.buffer, pool.byteOffset + 5, jpeg.length), 'image/jpeg'), true)
 })
+
+test('G6: the snippet only when no body could be read; a body that is all quote is empty, not the snippet', () => {
+  assert.equal(C.messageContent(message('m1', { html: '<div class="gmail_quote"><blockquote>old quoted words</blockquote></div>', snippet: 'old quoted words' })).text, '')
+  assert.equal(C.messageContent(message('m1', { snippet: 'a snippet' })).text, 'a snippet')
+})
+
+test('G7: an inline picture past the 10,000 cut is not sent', () => {
+  const msgs = [message('m1', { html: `<p>${'word '.repeat(2500)}</p><p><img src="cid:late@x"></p>` })]
+  const r = C.contentParts(msgs, { pictures: 0 })
+  assert.ok(r.parts[0].text.length <= 10000)
+  assert.deepEqual([...r.cids], [])
+  const short = C.contentParts([message('m1', { html: '<p>See <img src="cid:early@x"></p>' })], { pictures: 0 })
+  assert.deepEqual([...short.cids], ['early@x'])
+})

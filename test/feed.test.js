@@ -938,3 +938,132 @@ test('content: a mail with no text at all is no parts (not null, which means "no
   assert.deepEqual(c.images.map((i) => i.name), ['only.png'])
   await b.h.stop()
 })
+
+
+// ---- content(id), Verify round 1 (G1-G9) ----
+
+/** A route that holds the full read of T.t1 until `release()`; `held` resolves once the read is waiting. */
+function gate() {
+  let open
+  let arrived
+  const g = { on: false, held: new Promise((r) => (arrived = r)), release: () => open() }
+  const wait = new Promise((r) => (open = r))
+  g.routes = async (u) => {
+    if (g.on && u.pathname.endsWith(`/threads/${T.t1}`) && u.searchParams.get('format') === 'full') {
+      arrived()
+      await wait
+    }
+    return null
+  }
+  return g
+}
+const within = (p, ms = 2000) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('content never settled')), ms))])
+/** A message's body sent apart (an attachment id, as Gmail does for a long body). */
+const longBody = (m) => {
+  m.payload = { partId: '', mimeType: 'text/html', filename: '', headers: m.payload.headers, body: { size: 2000, attachmentId: 'ANGjdJ_long' } }
+}
+
+test('G1: sharing turned off, signed out or the host stopped while the read is out: nothing goes', async () => {
+  for (const change of ['share', 'signOut', 'stop']) {
+    const g = gate()
+    const b = await fed({ gmail: { routes: g.routes } })
+    g.on = true
+    const p = b.feed.content(T.t1)
+    await g.held
+    if (change === 'share') await b.ctx.changeSettings({ alertSenders: ['alerts@example.com'], shareFullItems: false })
+    if (change === 'signOut') b.h.auth.status = () => ({ signedIn: false, signedOutReason: 'expired' })
+    if (change === 'stop') void b.h.stop()
+    g.release()
+    assert.equal(await within(p), null, change)
+    await b.h.stop()
+  }
+})
+
+test('G2: a stalled token wait ends at the deadline and frees the slot', async () => {
+  const b = await fed({ io: { contentWaitMs: 100 } })
+  const token = b.h.auth.token
+  b.h.auth.token = () => new Promise(() => {})
+  assert.equal(await within(b.feed.content(T.t1)), null)
+  b.h.auth.token = token
+  assert.ok(await within(b.feed.content(T.t1)), 'the slot is free again')
+  await b.h.stop()
+})
+
+test('G3: a 429 on a long body answers null and holds content reads; on a picture, no further downloads and the text answers', async () => {
+  let busy = true
+  const b = await fed({ gmail: { routes: (u) => (busy && u.pathname.includes('/attachments/') ? json(fixture('error-429.json'), 429) : null), attachments: { '18f0a1b2c3d4e503': whole('jpeg') } } })
+  const t = b.gmail.threads[T.t1]
+  const saved = t.messages[0].payload
+  longBody(t.messages[0])
+  assert.equal(await b.feed.content(T.t1), null, 'a long body lost: the text is incomplete')
+  busy = false
+  assert.equal(await b.feed.content(T.t1), null, 'held')
+  t.messages[0].payload = saved
+  b.tick(60000)
+  busy = true
+  newestBody(b, '<p>Four photos</p>', ['1', '2', '3', '4'].map((p) => pic(p, { mime: 'image/jpeg', name: `${p}.jpg`, attached: true })))
+  const n = b.gmail.calls.filter((x) => x.path.includes('/attachments/')).length
+  const c = await b.feed.content(T.t1)
+  assert.equal(c.parts[2].text, 'Four photos')
+  assert.equal(c.images, undefined)
+  // gatherImages starts 3 at once, before the first 429 is back; the fourth is never asked for.
+  assert.equal(b.gmail.calls.filter((x) => x.path.includes('/attachments/')).length - n, 3, 'no download after the 429')
+  busy = false
+  assert.equal(await b.feed.content(T.t1), null, 'held after a picture\'s 429 too')
+  await b.h.stop()
+})
+
+test('G4: a failed content read logs a category and the status, never the alert name or Gmail\'s text', async () => {
+  const b = await fed({ gmail: { routes: (u) => (u.searchParams.get('format') === 'full' ? json({ error: { code: 500, message: 'boom from Gmail' } }, 500) : null) } })
+  await until(() => events(b).some((e) => e.event === 'sync' && e.data.items.some((i) => i.id === 'alert:HighCPU')) || events(b).some((e) => e.event === 'item' && e.data.id === 'alert:HighCPU'))
+  b.ctx.logs.length = 0
+  assert.equal(await b.feed.content('alert:HighCPU'), null)
+  assert.equal(await b.feed.content(T.t1), null)
+  const lines = b.ctx.logs.map((l) => l[1]).join('\n')
+  assert.match(lines, /content: server \(HTTP 500\)/)
+  assert.doesNotMatch(lines, /HighCPU|boom/)
+  await b.h.stop()
+})
+
+test('G5: the person\'s own later replies stay, marked self; pictures come from the newest kept message not theirs', async () => {
+  const b = await fed()
+  newestBody(b, '<p>Here is the chart</p>', [pic('1', { mime: 'image/png', name: 'chart.png', attached: true, data: whole('png') })])
+  const t = b.gmail.threads[T.t1]
+  const mine = structuredClone(t.messages[1]) // Me <me@example.com>
+  mine.id = '18f0a1b2c3d4e5e8'
+  mine.internalDate = String(Number(t.messages[2].internalDate) + 60000)
+  mine.payload = { partId: '', mimeType: 'multipart/mixed', filename: '', headers: mine.payload.headers, body: { size: 0 }, parts: [{ partId: '0', mimeType: 'text/plain', filename: '', headers: [], body: { size: 9, data: b64('Got it.') } }, pic('1', { mime: 'image/png', name: 'mine.png', attached: true, data: whole('png') })] }
+  t.messages.push(mine)
+  const other = structuredClone(t.messages[2])
+  other.id = '18f0a1b2c3d4e5e9'
+  other.internalDate = String(Number(mine.internalDate) + 60000)
+  t.messages.push(other)
+  const c = await b.feed.content(T.t1)
+  assert.equal(c.parts.length, 4, 'the rev\'s thread plus my later reply, not the other newer message')
+  assert.deepEqual(c.parts[3], { text: 'Got it.', from: 'Me', time: Number(mine.internalDate), self: true })
+  assert.deepEqual(c.images.map((i) => i.name), ['chart.png'])
+  await b.h.stop()
+})
+
+test('G8: picture downloads still running at the deadline are cancelled with the call', async () => {
+  let signal
+  const b = await fed({ io: { contentWaitMs: 100 }, gmail: { routes: (u, init) => (u.pathname.includes('/attachments/') ? ((signal = init.signal), new Promise((_, rej) => init.signal.addEventListener('abort', () => rej(new Error('aborted'))))) : null) } })
+  newestBody(b, '<p>The photo</p>', [pic('1', { mime: 'image/jpeg', name: 'a.jpg', attached: true })])
+  const c = await b.feed.content(T.t1)
+  assert.equal(c.parts[2].text, 'The photo')
+  assert.ok(signal && signal.aborted, 'the download is cancelled')
+  await b.h.stop()
+})
+
+test('G9: long bodies are read only for the messages that are sent', async () => {
+  const b = await fed()
+  const t = b.gmail.threads[T.t1]
+  const newer = structuredClone(t.messages[2])
+  newer.id = '18f0a1b2c3d4e5e9'
+  newer.internalDate = String(Number(newer.internalDate) + 60000)
+  longBody(newer)
+  t.messages.push(newer)
+  assert.ok(await b.feed.content(T.t1))
+  assert.ok(!b.gmail.calls.some((x) => x.path.includes(`/messages/${newer.id}/`)), 'no read for a message after the rev')
+  await b.h.stop()
+})

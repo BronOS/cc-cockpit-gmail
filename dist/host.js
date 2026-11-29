@@ -585,7 +585,7 @@ function start(ctx, io = {}) {
    * A thread (or an alert group's newest threads) read fresh in full, for the view, `show` and
    * Discuss: `{ title, sender, messages, url, note, key, bodies }`.
    */
-  async function loadThread(id, signal) {
+  async function loadThread(id, signal, o = {}) {
     await ready
     if (!signedIn()) throw new Error(auth ? auth.status().signedOutReason || 'Not signed in to Google.' : tooOld)
     const which = rowId(id)
@@ -623,12 +623,17 @@ function start(ctx, io = {}) {
     }
     messages.sort((a, b) => Number(a.internalDate || 0) - Number(b.internalDate || 0))
     const lead = [...messages].reverse().map(compactMessage).find((m) => m.address !== account) || compactMessage(messages[messages.length - 1])
-    const bodies = await bigBodies(messages, signal)
+    // content(id) reads the long bodies itself, of the messages it sends only.
+    const bodies = o.bodies === false ? new Map() : await bigBodies(messages, signal)
     return { title, sender: lead.from || lead.address, messages, url, note, key, bodies, alert: Boolean(which.alert), unreadThreads }
   }
 
-  /** Text bodies Gmail did not send inline (very long mails): fetched as attachments, capped. */
-  async function bigBodies(messages, signal) {
+  /**
+   * Text bodies Gmail did not send inline (very long mails): fetched as attachments, capped. `o.content`
+   * (content(id)): a 429 ends the reads and rejects (the text would be incomplete), and a failure logs its
+   * category only (Gmail's text stays out of the log).
+   */
+  async function bigBodies(messages, signal, o = {}) {
     const out = new Map()
     for (const m of messages) {
       const w = walkMessage(m)
@@ -641,7 +646,9 @@ function start(ctx, io = {}) {
           const buf = await gmail.attachment(m.id, p.attachmentId, { maxBytes: BODY_PART_MAX, signal: signal || abort.signal })
           entry[k] = decodeText(buf.toString('base64url'), p.charset)
         } catch (e) {
-          ctx.log.warn(`reading a long body of message ${m.id} failed: ${e.message}`)
+          if (o.content && e && e.kind === 'rate') throw e
+          if (o.content) ctx.log.warn(`content: a long body: ${failure(e)}`)
+          else ctx.log.warn(`reading a long body of message ${m.id} failed: ${e.message}`)
         }
       }
       if (entry.html || entry.plain) out.set(String(m.id), entry)
@@ -1806,48 +1813,102 @@ function start(ctx, io = {}) {
     return row.group.threadIds.find((tid) => ((threads[tid] && threads[tid].messages) || []).some((m) => String(m.id) === rev)) || null
   }
 
+  /** A failure as the log may carry it: our own category and the HTTP status, never an API's or a mail's text. */
+  function failure(e) {
+    const kind = e && typeof e.kind === 'string' && /^[A-Za-z]{1,20}$/.test(e.kind) ? e.kind : 'failed'
+    return `${kind}${e && Number.isInteger(e.status) ? ` (HTTP ${e.status})` : ''}`
+  }
+
+  /** A 429 on any content read: none before its Retry-After, else a minute (the poll's backoff is not touched). */
+  function holdContent(e) {
+    contentNotBefore = Math.max(contentNotBefore, now() + (e.retryAfter > 0 ? e.retryAfter * 1000 : CONTENT_RATE_MS))
+  }
+
+  /**
+   * One content read within its budget. The whole call is raced against the deadline, not only the HTTP
+   * requests: a token refresh waits without a signal, and a stalled one would hold the limiter's only
+   * slot. In the end the call's signal is aborted, so a picture download still running stops with it
+   * rather than overlapping the next call.
+   */
   async function readContent(id, rev) {
     const ms = io.contentWaitMs === undefined ? CONTENT_WAIT_MS : io.contentWaitMs
     const deadline = Date.now() + ms
     const ctl = new AbortController()
-    const timer = setTimeout(() => ctl.abort(), ms)
-    // The deadline or the host's stop, whichever comes first (also when the host stopped already).
+    let timer
+    const late = new Promise((resolve) => {
+      timer = setTimeout(() => resolve(null), ms)
+    })
+    // The deadline (or the call ending) and the host's stop, whichever comes first (also when the host stopped already).
     const signal = AbortSignal.any([abort.signal, ctl.signal])
+    try {
+      return await Promise.race([contentOf(id, rev, signal, deadline), late])
+    } finally {
+      clearTimeout(timer)
+      ctl.abort()
+    }
+  }
+
+  async function contentOf(id, rev, signal, deadline) {
+    const gen = S.gen
+    // Sharing turned off, signed out, another account or the host stopped while a read was out: nothing goes.
+    const moved = () => S.stopped || !cfg().shareFullItems || !signedIn() || S.gen !== gen
     try {
       const tid = threadOfRev(id, rev)
       if (!tid) return null
-      const t = await loadThread(tid, signal)
-      if (signal.aborted) return null
-      // Oldest first; what is newer than the rev's message is the next rev's (the poll is behind): left out.
+      const t = await loadThread(tid, signal, { bodies: false })
+      if (moved()) return null
       const at = t.messages.findIndex((m) => String(m.id) === rev)
       if (at < 0) return null
-      const messages = t.messages.slice(0, at + 1)
-      const c = C.contentParts(messages, { account: (S.cache && S.cache.account) || '', bodies: t.bodies })
-      const images = await contentImages(messages[at], c.cids, signal, deadline)
+      const account = (S.cache && S.cache.account) || ''
+      const mine = (m) => Boolean(account) && compactMessage(m).address === account
+      // Oldest first, up to the rev's message: what others wrote after it is the next rev's (the poll is
+      // behind); the person's own later replies stay (what they answered is part of what the item wants).
+      const messages = t.messages.filter((m, i) => i <= at || mine(m))
+      // The pictures of the newest kept message the person did not write (theirs go in the text only).
+      let pictures = -1
+      for (let i = messages.length - 1; i >= 0 && pictures < 0; i--) if (!mine(messages[i])) pictures = i
+      const bodies = await bigBodies(messages, signal, { content: true })
+      if (moved()) return null
+      const c = C.contentParts(messages, { account, bodies, pictures })
+      const images = pictures < 0 ? [] : await contentImages(messages[pictures], c.cids, signal, deadline)
+      if (moved()) return null
       return { rev, parts: c.parts, ...(images.length ? { images } : {}) }
     } catch (e) {
-      if (e && e.kind === 'rate') contentNotBefore = now() + (e.retryAfter > 0 ? e.retryAfter * 1000 : CONTENT_RATE_MS)
-      ctx.log.warn(`content ${cut(id, 60)}: ${e && e.message ? e.message : e}`)
+      if (e && e.kind === 'rate') holdContent(e)
+      // No id: an alert group's id carries the alert's name, text from mail.
+      ctx.log.warn(`content: ${failure(e)}`)
       return null
-    } finally {
-      clearTimeout(timer)
     }
   }
 
   /**
-   * The newest message's pictures as FeedContent images, within what is left of the deadline (late ones
-   * are left out, the text answers anyway). The mail window's image cache is read, never written: a first
-   * run over hundreds of mails would push out the window's own pictures.
+   * A message's pictures as FeedContent images, within what is left of the deadline less a reserve, so the
+   * text still answers before it (late pictures are left out). The mail window's image cache is read, never
+   * written: a first run over hundreds of mails would push out the window's own pictures. A 429 on one ends
+   * the downloads of this call (no request after it) and holds content reads.
    */
   async function contentImages(raw, cids, signal, deadline) {
     const { wanted } = selectImages(C.imageParts(raw, cids), { max: C.MAX_IMAGES })
     if (!wanted.length) return []
     const cache = imgCache()
+    let held = false
+    const ms = io.contentWaitMs === undefined ? CONTENT_WAIT_MS : io.contentWaitMs
     const r = await gatherImages({
       wanted,
-      download: (img, s) => gmail.attachment(img.messageId, img.attachmentId, { maxBytes: MAX_IMAGE_BYTES, signal: s || signal, timeoutMs: IMAGE_TIMEOUT_MS }),
+      download: async (img, s) => {
+        if (held) throw new Error('held after a 429')
+        try {
+          return await gmail.attachment(img.messageId, img.attachmentId, { maxBytes: MAX_IMAGE_BYTES, signal: s || signal, timeoutMs: IMAGE_TIMEOUT_MS })
+        } catch (e) {
+          if (e && e.kind === 'rate') {
+            held = true
+            holdContent(e)
+          }
+          throw e
+        }
+      },
       cache: { get: (key) => cache.get(key), put: async () => {} },
-      waitMs: Math.max(0, deadline - Date.now()),
+      waitMs: Math.max(0, deadline - Date.now() - Math.min(1000, ms / 5)),
       signal,
     })
     const out = []

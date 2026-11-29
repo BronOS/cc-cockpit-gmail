@@ -60,16 +60,20 @@ function messageContent(raw, bodies) {
     for (const [k, id] of idOf) if (shown.has(id)) cids.add(k)
   }
   if (!text.trim() && plain.trim()) text = htmlToText(textToHtml(plain), { cut: true })
-  if (!text.trim()) text = compactMessage(raw).snippet
+  // The snippet only when no body could be read at all: it is the body's start, quotes included, so for a
+  // body that is all quote (the cut left nothing) it would bring back what the cut removed.
+  if (!html.trim() && !plain.trim()) text = compactMessage(raw).snippet
   return { text: String(text).trim(), cids }
 }
 
 /**
  * The parts of FeedContent, oldest first, within the caps; none when no message has any text.
  * @param {object[]} messages format=full messages, oldest first
- * @param {{ account?: string, bodies?: Map }} o `account`: the signed-in address (lower case)
+ * @param {{ account?: string, bodies?: Map, pictures?: number }} o `account`: the signed-in address (lower case);
+ *   `pictures`: the index of the message whose pictures go along
  * @returns {{ parts: { from?: string, time?: number, self?: true, text: string }[], cids: Set<string> }}
- *   `cids`: those the newest message's text shows
+ *   `cids`: those that message's sent text shows; none when its text was cut, since the cut may have
+ *   removed where a picture stood (a picture's place in the text is not kept)
  */
 function contentParts(messages, o = {}) {
   let cids = new Set()
@@ -77,7 +81,7 @@ function contentParts(messages, o = {}) {
   messages.forEach((raw, i) => {
     const m = compactMessage(raw)
     const c = messageContent(raw, o.bodies)
-    if (i === messages.length - 1) cids = c.cids
+    if (i === o.pictures && c.text.length <= PART_MAX) cids = c.cids
     if (!c.text) return
     const p = { text: cut(c.text, PART_MAX) }
     const from = cut(m.from || m.address, FROM_MAX)

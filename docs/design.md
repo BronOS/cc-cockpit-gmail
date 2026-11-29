@@ -426,26 +426,35 @@ an annotator such as bronos.fm, which summarises an item on the Mac. Here (`lib/
   left out of `features()` and `content` answers null; a change sends a `sync` (nothing else tells a caller that
   `features()` changed). Not a boundary: the plugins of a window share one host process; it is the person's choice.
 - **Which rev**: the item as last told (`told.sent`), never one built now. The thread is read with `threads.get
-  format=full` (`loadThread`, long bodies through `bigBodies`) and cut at that rev's message: what the poll has not
-  seen yet is the next rev's. The rev's message gone from the thread: null. An alert group reads only the thread
+  format=full` (`loadThread`; long bodies through `bigBodies`, of the messages sent only) and cut at that rev's
+  message: what others wrote after it is the next rev's (the poll has not seen it yet); the person's own later
+  replies stay, marked `self`. The rev's message gone from the thread: null. An alert group reads only the thread
   that holds its rev's message (opening it reads ten).
-- **Text**: per message the reading layout's choice (HTML, else plain, else the snippet), sanitized as the window
+- **Text**: per message the reading layout's choice (HTML, else plain; the snippet only when the message has no
+  body at all, since it would bring back a quote the cut removed), sanitized as the window
   does (`sanitizeHtml`, `textToHtml`) and read back by `htmlToText` with `cut`, which leaves out every
   `<details>`: the quoted-history and footer folds. So the cut is exactly the window's folds, with their limits
   (no personal signatures; no footer above quoted history; a mail's own `<details>` goes too). A message at most
   10,000 characters, 50,000 in all, the oldest dropped first but the thread's first message kept. `from` the
   display name else the address (120), `time`, `self` for the account's own messages. No text at all (an
   empty mail) is `parts: []`, never null: null means "not now" and is asked again.
-- **Pictures**: the newest message's, an inline one only when the kept text shows its cid (a reply carries the
-  quoted mail's pictures as its own parts), at most 4 through `selectImages` / `gatherImages` (700 KiB, the magic
+- **Pictures**: the newest sent message's that the person did not write (their own replies go in the text only),
+  an inline one only when the kept text shows its cid (a reply carries the quoted mail's pictures as its own
+  parts) and that message's text was not cut at 10,000 (the cut may have removed where a picture stood), at most 4 through `selectImages` / `gatherImages` (700 KiB, the magic
   bytes decide the type), each also checked at its end (`complete`: PNG's IEND, JPEG's FF D9, GIF's 3B, WebP's
   RIFF size; a cut-off picture made the model describe what was not there; the mail window does not check this), each a fresh `Uint8Array` (a pooled Buffer's backing store would carry other memory
   through `structuredClone`). The mail window's image cache is read, never written (a first run would push
   its pictures out). Remote pictures never.
 - **Bounds**: 1 at a time, 30 started a minute, nothing waits (`lib/limit.js`, bronos.jira's limiter); 20 s for
-  the whole call (pictures get what is left; late ones are left out, the text answers); null while the polls back
-  off; a 429 on a content read holds content reads for its Retry-After (else 60 s) and never touches the poll's
-  backoff, `S.error` or the feed's state. Every refusal is a null: the caller tries again later.
+  the whole call, raced as a whole (a token refresh has no signal of its own); pictures get what is left less a
+  reserve, late ones are left out and the text answers; at the end the call's signal is aborted, so no download
+  outlives it. Null while the polls back off. A 429 on any content read (the thread, a long body, a picture) holds
+  content reads for its Retry-After (else 60 s) and never touches the poll's backoff, `S.error` or the feed's
+  state; on a long body the call answers null (its text would be incomplete), on a picture no further picture is
+  asked for and the text answers. Sharing turned off, a sign-out, another account or the host stopping while a
+  read is out: null (checked after each wait). Every refusal is a null: the caller tries again later. A failure
+  logs a category and the HTTP status only: no id (an alert group's carries the alert's name) and no text from
+  Gmail.
 
 ## CLI
 
