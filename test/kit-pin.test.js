@@ -53,10 +53,11 @@ test("the mail window's rendered document gets the kit's mail layout (.cc-kit-do
   assert.match(fs.readFileSync(path.join(KIT, 'dist/cc-kit.css'), 'utf8'), /\.cc-kit-doc\.mail \{/)
 })
 
-test('Original says where the selection menu works: a hint shown only in Original and only when Reader offers it', () => {
-  // The Original frame is sealed (no script, opaque origin), so a selection in it never reaches the menu (2026-11-26).
+test('the sender\'s design says where the selection menu works: a hint shown only there and only when Simple text offers it', () => {
+  // The frame of the mail as its sender designed it is sealed (no script, opaque origin), so a selection in it never
+  // reaches the menu (2026-11-26).
   const code = fs.readFileSync(path.join(__dirname, '../panels/thread.js'), 'utf8')
-  assert.match(code, /const ORIGINAL_HINT = 'To add a note or ask about a selection, switch to Reader\.'/)
-  assert.match(code, /line\(hint, v === 'original' && selectable \? ORIGINAL_HINT : ''\)/)
-  assert.match(code, /selectable = actions\.length > 0\n\s*showView\(view\)/)
+  assert.match(code, /const ORIGINAL_HINT = 'To add a note or ask about a selection, switch to Simple text \(⋯\)\.'/)
+  assert.match(code, /setLine\(win\.hint, v === 'original' && win\.selectable \? ORIGINAL_HINT : ''\)/)
+  assert.match(code, /win\.selectable = selectable\n[\s\S]*showView\(win\.view\)\n\}/)
 })

@@ -1139,6 +1139,8 @@ function start(ctx, io = {}) {
       barHidden: false,
       // The sender line's Unread chip; ✓ / ◉ on an open window change it (readChanged).
       unread: t.unreadThreads.length > 0,
+      // The address the remembered view is kept for (the ⋯ menu names it).
+      sender,
     }
     // The links a click may open are the mail's and the details column's (makePage checks every click against this).
     win.page.set(win.state, { document: `${v.html}\n${v.aside}` })

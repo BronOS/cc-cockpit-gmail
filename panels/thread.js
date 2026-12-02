@@ -1,22 +1,27 @@
 'use strict'
-/* global document, ccPanel, ccKit */
-// The mail window (0.8.0, layout A). The host (dist/host.js, through the kit's makePage) sends this copy
-// `cc-kit.init` (its access, the app's word, and its first side tab), then the mail (`cc-kit.state`:
-// { key, title, html, aside, assets, originals, view, start, images, imagesStatus, barHidden, chip, keepView },
+/* global document, window, ccPanel, ccKit, pageAccess, menuItems, barCount, picturesLine, drawerStep, viewToast */
+// The mail window (0.10.0: one column, the mail first). The host (dist/host.js, through the kit's makePage) sends
+// this copy `cc-kit.init` (its access, the app's word, and its first drawer tab), then the mail (`cc-kit.state`:
+// { key, title, html, aside, assets, originals, view, start, images, imagesStatus, barHidden, unread, sender, keepView },
 // already cut down to what this copy may use: projectFor), or loading / failed. Its own messages:
 //   { type: 'asset', id, dataUrl }        a remote picture a Show images press loaded
-//   { type: 'images', hideBar, status }   that press is over: the bar goes (or stays, with why)
-// To the host: { type: 'showImages' }, { type: 'alwaysShow' }, { type: 'view', view } (the owner's switch, kept
-// for the sender), { type: 'openIssue', key } (the linked-issue chip). The host decides each by this copy's
-// access again; a button drawn here is only a hint.
+//   { type: 'images', hideBar, status }   that press is over: the line goes (or stays, with why)
+//   { type: 'read', unread }              the thread was marked read or unread: the Unread chip follows
+//   { type: 'menu' }                      the header's ⋯ in this view: open (or close) the menu
+// and `cc-kit.drawer` (the header's Ask in this view) through the kit's connect. To the host: { type: 'showImages' },
+// { type: 'alwaysShow' }, { type: 'view', view } (the owner's switch, kept for the sender). The host decides each by
+// this copy's access again; a control drawn here is only a hint. Core draws the header (Discuss, Ask, ✓ / ◉, ↗, ⋯, ✕)
+// for owner and write copies; a read copy has no header buttons, so its page draws a Notes toggle and its own ⋯.
 //
-// Never innerHTML: the mail goes through the kit's renderer (Reader) or the kit's sandboxed frame (Original),
-// every other text through textContent. The images bar of the mail document is text only; its buttons are
-// drawn here, outside the document, so a note's anchor never counts them.
+// Never innerHTML: the mail goes through the kit's renderer (Simple text) or the kit's sandboxed frame (as the sender
+// designed it), every other text through textContent. The document's parts (the images bar, the Unread chip, the
+// recipients line) are hidden or shown, never removed or added to, so the notes' anchors count the same text in
+// every copy. The decisions are in threadlogic.js (loaded first, node-tested).
 
 const $ = (id) => document.getElementById(id)
-const main = $('main')
-const side = $('side')
+const scroll = $('scroll')
+const col = $('col')
+const drawerHost = $('drawer')
 const el = (tag, attrs = {}, ...kids) => {
   const n = document.createElement(tag)
   for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v)
@@ -24,17 +29,19 @@ const el = (tag, attrs = {}, ...kids) => {
   return n
 }
 
-let init = { access: 'read', tab: 'details', features: ccKit.features() }
+let init = { access: 'read', tab: 'ask', features: ccKit.features() }
 let mounted = []
-let win = null // the drawn mail: { doc, assets, originals: Map(id -> mounted frame), images }
+let win = null // the drawn mail: { doc, assets, originals: Map(id -> mounted frame), drawer, menu, ... }
+let toastTimer = 0
 
 function reset() {
   for (const m of mounted) m.destroy()
   mounted = []
   win = null
-  main.replaceChildren()
-  side.replaceChildren()
-  side.hidden = true
+  col.replaceChildren()
+  drawerHost.replaceChildren()
+  $('menu').hidden = true
+  $('details').hidden = true
 }
 
 ccKit.connect({
@@ -43,11 +50,11 @@ ccKit.connect({
   },
   loading() {
     reset()
-    main.append(el('p', { class: 'muted' }, 'Loading…'))
+    col.append(el('p', { class: 'muted' }, 'Loading…'))
   },
   failed(f) {
     reset()
-    mounted.push(ccKit.mountError(main, { message: f.message, retry: f.retry }))
+    mounted.push(ccKit.mountError(col, { message: f.message, retry: f.retry }))
   },
   state(s) {
     draw(s)
@@ -55,182 +62,290 @@ ccKit.connect({
   message(m) {
     onHost(m)
   },
+  drawer(m) {
+    if (win) applyDrawer(drawerStep(m, drawerNow()))
+  },
 })
-
-const canWrite = () => init.access === 'owner' || init.access === 'write'
 
 function draw(s) {
   reset()
   if (!s || typeof s !== 'object') return
+  const access = pageAccess(init.access)
   const assets = new Map()
   for (const a of Array.isArray(s.assets) ? s.assets : []) if (a && typeof a.id === 'string' && typeof a.dataUrl === 'string') assets.set(a.id, a.dataUrl)
   const assetOf = (id) => assets.get(id) || null
   const originals = new Map()
   for (const o of Array.isArray(s.originals) ? s.originals : []) if (o && typeof o.id === 'string' && typeof o.html === 'string') originals.set(o.id, o.html)
+  const sender = typeof s.sender === 'string' ? s.sender : ''
 
-  // The toolbar: Reader | Original (a mail with an original), the linked issue, Discuss with Claude.
-  const toolbar = el('div', { class: 'toolbar' })
-  main.append(toolbar)
-  let view = s.view === 'original' && originals.size ? 'original' : 'reader'
-  const switches = []
-  if (originals.size) {
-    const box = el('div', { class: 'switch', role: 'group', 'aria-label': 'View' })
-    for (const [id, label] of [['reader', 'Reader'], ['original', 'Original']]) {
-      const b = el('button', { type: 'button', 'aria-pressed': String(view === id), title: id === 'reader' ? 'The mail cleaned up, in the cockpit theme' : 'The mail as its sender made it (no script, nothing loaded from the web)' }, label)
-      b.addEventListener('click', () => {
-        if (view === id) return
-        view = id
-        for (const [v, n] of switches) n.setAttribute('aria-pressed', String(v === view))
-        showView(view)
-        // Only the owner's choice is kept for the sender (the host refuses a guest's anyway).
-        if (s.keepView === true) ccPanel.post({ type: 'view', view })
-      })
-      switches.push([id, b])
-      box.append(b)
-    }
-    toolbar.append(box)
-  }
-  const chip = s.chip && typeof s.chip === 'object' && typeof s.chip.key === 'string' ? s.chip : null
-  if (chip) {
-    const label = [el('span', {}, 'Linked issue'), el('strong', {}, chip.key)]
-    if (chip.canOpen === true) {
-      const b = el('button', { type: 'button', class: 'chip', title: `Open ${chip.key}` }, ...label)
-      b.addEventListener('click', () => ccPanel.post({ type: 'openIssue', key: chip.key }))
-      toolbar.append(b)
-    } else {
-      toolbar.append(el('span', { class: 'chip' }, ...label))
-    }
-  }
-  toolbar.append(el('span', { class: 'grow' }))
-  mounted.push(ccKit.mountDiscussButton(toolbar))
+  // A read copy's own controls (no header buttons there): Notes and ⋯, at the top right of the column.
+  const tools = el('div', { class: 'own-tools', hidden: '' })
+  col.append(tools)
 
-  // Remote pictures not shown: the document's bar holds the text; the buttons this copy may use go here.
-  const images = el('div', { class: 'images', hidden: '' })
-  const status = el('p', { class: 'images-status', role: 'status', hidden: '' })
-  // Original's frame is sealed off from this page (no script, an opaque origin), so a selection there cannot reach
-  // the selection menu: say where Note and Ask about this work (Oleg, 2026-11-26: a hint now, a design later).
-  const hint = el('p', { class: 'view-hint', hidden: '' })
-  let selectable = false
-  main.append(images, status, hint)
-
-  const doc = ccKit.renderDocument(main, { html: typeof s.html === 'string' ? s.html : '' }, { assets: assetOf, start: s.start === 'end' ? 'end' : 'top' })
+  const doc = ccKit.renderDocument(col, { html: typeof s.html === 'string' ? s.html : '' }, { assets: assetOf, start: s.start === 'end' ? 'end' : 'top' })
   // The kit's mail reading layout (.cc-kit-doc.mail in cc-kit.css: width, type, placeholders, the folded footer) is
   // scoped to a root with the mail class; the renderer does not add it.
   doc.root.classList.add('mail')
   mounted.push(doc)
-  win = { doc, assets, originals: new Map(), images, status }
+  win = { doc, assets, originals: new Map(), view: s.view === 'original' && originals.size ? 'original' : 'reader', drawer: null, s, sender }
 
-  const docBar = doc.root.querySelector('[data-part="images-bar"]')
-  if (docBar) {
-    // Hidden, never removed: the document's text (the notes' anchors) stays the same in every copy.
-    docBar.hidden = true
-    const im = s.images && typeof s.images === 'object' ? s.images : null
-    if (!s.barHidden) {
-      images.append(el('span', {}, docBar.textContent.trim()))
-      if (im && im.show === true) images.append(button('Show images', () => press(images, { type: 'showImages' })))
-      if (im && typeof im.always === 'string' && im.always) images.append(button(`Always show from ${im.always}`, () => press(images, { type: 'alwaysShow' })))
-      images.hidden = false
-    }
-  }
-  line(status, typeof s.imagesStatus === 'string' ? s.imagesStatus : '')
+  // The Unread chip of the newest message: shown by the thread's read state, now and after ✓ / ◉.
+  win.chip = doc.root.querySelector('[data-part="unread"]')
+  showUnread(s.unread === true)
 
-  // Original: each message's own rendering in the kit's sandboxed frame, made on first show.
-  function showView(v) {
-    for (const [id, html] of originals) {
-      const slot = doc.root.querySelector(`[data-original="${id}"]`)
-      const reader = doc.root.querySelector(`[data-reader="${id}"]`)
-      if (!slot) continue
-      if (v === 'original' && !win.originals.has(id)) {
-        const frame = ccKit.mountOriginal(slot, { html, assets: assetOf, title: 'Original' })
-        mounted.push(frame)
-        win.originals.set(id, frame)
+  // "to you, Tom, +1" opens the details (From, To, Cc, Date, Labels, the message count): a popover, not a column.
+  const recipients = doc.root.querySelector('[data-part="recipients"]')
+  const details = $('details')
+  if (recipients && typeof s.aside === 'string' && s.aside) {
+    mounted.push(ccKit.renderDocument(details, { html: s.aside }, { assets: assetOf }))
+    recipients.classList.add('opens-details')
+    recipients.setAttribute('role', 'button')
+    recipients.setAttribute('tabindex', '0')
+    recipients.setAttribute('aria-expanded', 'false')
+    recipients.setAttribute('title', 'Details: from, to, cc, date, labels')
+    const toggle = () => toggleDetails(recipients)
+    recipients.addEventListener('click', toggle)
+    recipients.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault()
+        toggle()
       }
-      const frame = win.originals.get(id)
-      const shown = v === 'original' && Boolean(frame && frame.ok)
-      slot.hidden = !shown
-      if (reader) reader.hidden = shown
-    }
-    line(hint, v === 'original' && selectable ? ORIGINAL_HINT : '')
-  }
-  showView(view)
-
-  // Notes (core's, on an app that has them): the note for Claude and the notes on the mail, after it.
-  const global = ccKit.mountGlobalNote(main, { canWrite: canWrite() })
-  const notes = ccKit.mountNotes(main, { canWrite: canWrite(), rendered: doc })
-  mounted.push(global, notes)
-
-  // The side column: Details (every copy) and Ask (owner and write guests, an app with core's Ask).
-  const list = []
-  if (typeof s.aside === 'string' && s.aside) {
-    const pane = el('div')
-    mounted.push(ccKit.renderDocument(pane, { html: s.aside }, { assets: assetOf }))
-    list.push({ id: 'details', label: 'Details', panel: pane })
-  }
-  let ask = null
-  if (canWrite()) {
-    const pane = el('div')
-    ask = ccKit.mountAsk(pane, { about: `About: ${typeof s.title === 'string' && s.title ? s.title : 'this mail'}`, canContinue: init.access === 'owner' })
-    mounted.push(ask)
-    if (ask.el) list.push({ id: 'ask', label: 'Ask', panel: pane })
-  }
-  let tabs = null
-  if (list.length) {
-    side.hidden = false
-    tabs = ccKit.mountSideTabs(side, { tabs: list, selected: init.tab })
-    mounted.push(tabs)
-  }
-
-  const actions = []
-  if (canWrite() && notes.el) actions.push({ id: 'note', label: 'Note', run: (sel) => notes.compose(sel) })
-  if (ask && ask.el) {
-    actions.push({
-      id: 'ask',
-      label: 'Ask about this',
-      run: (sel) => {
-        if (tabs) tabs.select('ask')
-        ask.setQuote(sel.text)
-        ask.focus()
-      },
     })
   }
-  if (actions.length) mounted.push(ccKit.mountSelectionMenu(doc, { actions }))
-  selectable = actions.length > 0
-  showView(view)
+
+  // Remote pictures not shown: the document's bar holds the text (hidden, never removed); one quiet line under the
+  // mail says how many wait, with the actions this copy may use.
+  const docBar = doc.root.querySelector('[data-part="images-bar"]')
+  const waiting = docBar && !s.barHidden ? barCount(docBar.textContent) : 0
+  if (docBar) docBar.hidden = true
+  win.images = s.images && typeof s.images === 'object' ? s.images : null
+  win.picturesWaiting = waiting > 0
+  const line = el('p', { class: 'pictures', hidden: '' })
+  win.line = line
+  if (waiting) {
+    line.append(el('span', {}, picturesLine(waiting)))
+    if (win.images && win.images.show === true) line.append(' · ', linkButton('Show', () => press({ type: 'showImages' })))
+    if (win.images && typeof win.images.always === 'string' && win.images.always) {
+      const b = linkButton('Always from this sender', () => press({ type: 'alwaysShow' }))
+      b.title = `Always show the pictures of mail from ${win.images.always}`
+      line.append(' · ', b)
+    }
+    line.hidden = false
+  }
+  const status = el('p', { class: 'pictures-status', role: 'status', hidden: '' })
+  win.status = status
+  setLine(status, typeof s.imagesStatus === 'string' ? s.imagesStatus : '')
+  // Original's frame is sealed off from this page (no script, an opaque origin), so a selection there cannot reach
+  // the selection menu: say where Note and Ask about this work (a hint now, a design later).
+  const hint = el('p', { class: 'view-hint', hidden: '' })
+  win.hint = hint
+  col.append(line, status, hint)
+
+  // The drawer (closed until asked for): Ask (owner and write, an app with core's Ask) and Notes, the note for
+  // Claude at the foot of Notes.
+  const tabs = []
+  let ask = null
+  if (access.write) {
+    const pane = el('div')
+    ask = ccKit.mountAsk(pane, { about: `About: ${typeof s.title === 'string' && s.title ? s.title : 'this mail'}`, canContinue: access.owner })
+    mounted.push(ask)
+    if (ask.el) tabs.push({ id: 'ask', label: 'Ask', panel: pane })
+    else ask = null
+  }
+  const notesPane = el('div')
+  const notes = ccKit.mountNotes(notesPane, { canWrite: access.write, rendered: doc, onCount: (n) => win && win.drawer && win.drawer.setLabel('notes', n ? `Notes · ${n}` : 'Notes') })
+  const global = ccKit.mountGlobalNote(notesPane, { canWrite: access.write })
+  mounted.push(notes, global)
+  if (notes.el) tabs.push({ id: 'notes', label: 'Notes', panel: notesPane })
+  if (tabs.length) {
+    win.drawer = ccKit.mountSideTabs(drawerHost, { tabs, selected: init.tab, drawer: true })
+    mounted.push(win.drawer)
+  }
+
+  // The selection menu: Ask about this, Note, Discuss (core's popover), each only where this copy may write.
+  let selectable = false
+  if (access.write && (ask || notes.el)) {
+    mounted.push(ccKit.mountSelectionMenu(doc, { canWrite: true, ask: ask || undefined, drawer: win.drawer || undefined, notes: notes.el ? notes : undefined }))
+    selectable = true
+  }
+  win.selectable = selectable
+
+  // A read copy: Notes (the drawer, read only) and ⋯ when its menu has anything (its own view switch).
+  if (access.ownTools) {
+    if (win.drawer && notes.el) tools.append(toolButton('Notes', 'Notes on this mail (read only)', () => applyDrawer(drawerStep({ toggle: true, tab: 'notes' }, drawerNow()))))
+    if (menuItems(menuState(), win.view).length) tools.append(toolButton('⋯', 'View', () => toggleMenu()))
+    tools.hidden = !tools.childElementCount
+  }
+  showView(win.view)
 }
 
-function button(label, onClick) {
-  const b = el('button', { type: 'button' }, label)
+/** What the ⋯ menu is built from, for the mail drawn now. */
+function menuState() {
+  return { hasOriginal: win.doc.root.querySelector('[data-original]') !== null && win.s.originals && win.s.originals.length > 0, sender: win.sender, picturesWaiting: win.picturesWaiting, images: win.images }
+}
+
+/** Each message's own rendering in the kit's sandboxed frame, made on first show; Simple text otherwise. */
+function showView(v) {
+  const originals = new Map()
+  for (const o of Array.isArray(win.s.originals) ? win.s.originals : []) if (o && typeof o.id === 'string' && typeof o.html === 'string') originals.set(o.id, o.html)
+  for (const [id, html] of originals) {
+    const slot = win.doc.root.querySelector(`[data-original="${id}"]`)
+    const reader = win.doc.root.querySelector(`[data-reader="${id}"]`)
+    if (!slot) continue
+    if (v === 'original' && !win.originals.has(id)) {
+      const frame = ccKit.mountOriginal(slot, { html, assets: (a) => win.assets.get(a) || null, title: 'As the sender designed it' })
+      mounted.push(frame)
+      win.originals.set(id, frame)
+    }
+    const frame = win.originals.get(id)
+    const shown = v === 'original' && Boolean(frame && frame.ok)
+    slot.hidden = !shown
+    if (reader) reader.hidden = shown
+  }
+  win.view = v
+  setLine(win.hint, v === 'original' && win.selectable ? ORIGINAL_HINT : '')
+}
+
+/** Shown in Original when Simple text offers the selection menu. */
+const ORIGINAL_HINT = 'To add a note or ask about a selection, switch to Simple text (⋯).'
+
+function showUnread(unread) {
+  if (win && win.chip) win.chip.hidden = !unread
+}
+
+function drawerNow() {
+  return win && win.drawer ? { isOpen: win.drawer.isOpen(), selected: win.drawer.selected() } : { isOpen: false, selected: '' }
+}
+
+function applyDrawer(step) {
+  if (!step || !win || !win.drawer) return
+  if (step.do === 'toggle') win.drawer.toggle()
+  else if (step.do === 'close') win.drawer.close()
+  else if (step.do === 'open') win.drawer.open(step.tab || undefined)
+}
+
+// ---- the ⋯ menu and the details popover (one open at a time; a click elsewhere closes them) ----
+
+function toggleMenu() {
+  const menu = $('menu')
+  if (!menu.hidden) return closePopups()
+  closePopups()
+  if (!win) return
+  const items = menuItems(menuState(), win.view)
+  menu.replaceChildren()
+  if (!items.length) menu.append(el('div', { class: 'menu-note' }, 'Nothing to change for this mail.'))
+  for (const it of items) {
+    if (it.kind === 'heading') {
+      menu.append(el('div', { class: 'menu-heading' }, it.label))
+      continue
+    }
+    const b = el('button', { type: 'button', role: it.kind === 'radio' ? 'menuitemradio' : 'menuitem' }, el('span', { class: 'mark', 'aria-hidden': 'true' }, it.checked ? '●' : ''), it.label)
+    if (it.kind === 'radio') b.setAttribute('aria-checked', String(it.checked === true))
+    b.addEventListener('click', () => {
+      closePopups()
+      choose(it.id)
+    })
+    menu.append(b)
+  }
+  menu.hidden = false
+  const first = menu.querySelector('button')
+  if (first) first.focus()
+}
+
+function choose(id) {
+  if (!win) return
+  if (id === 'original' || id === 'reader') {
+    if (win.view === id) return
+    showView(id)
+    // Only the owner's choice is kept for the sender (the host refuses a guest's anyway).
+    const kept = win.s.keepView === true
+    if (kept) ccPanel.post({ type: 'view', view: id })
+    toast(viewToast(kept, win.sender, id))
+  } else if (id === 'showImages') press({ type: 'showImages' })
+  else if (id === 'alwaysShow') press({ type: 'alwaysShow' })
+}
+
+function toggleDetails(anchor) {
+  const details = $('details')
+  if (!details.hidden) return closePopups()
+  closePopups()
+  // Fixed under the line (a scroll closes it), kept inside the window's width.
+  const box = anchor.getBoundingClientRect()
+  details.style.top = `${Math.round(box.bottom + 6)}px`
+  details.style.left = `${Math.round(Math.max(8, Math.min(box.left, window.innerWidth - 360)))}px`
+  details.hidden = false
+  anchor.setAttribute('aria-expanded', 'true')
+}
+
+function closePopups() {
+  $('menu').hidden = true
+  $('details').hidden = true
+  for (const n of document.querySelectorAll('[aria-expanded="true"].opens-details')) n.setAttribute('aria-expanded', 'false')
+}
+
+scroll.addEventListener('scroll', () => {
+  if (!$('details').hidden) closePopups()
+})
+
+document.addEventListener('mousedown', (e) => {
+  const t = e.target
+  if (!(t instanceof window.Node)) return
+  if ($('menu').contains(t) || $('details').contains(t) || (t instanceof window.Element && t.closest('.opens-details, .own-tools'))) return
+  closePopups()
+})
+
+// ---- small pieces ----
+
+function linkButton(label, onClick) {
+  const b = el('button', { type: 'button', class: 'link' }, label)
   b.addEventListener('click', onClick)
   return b
 }
 
-/** A Show images click: the bar's buttons wait for the host's answer (one press loads once). */
-function press(bar, msg) {
-  for (const b of bar.querySelectorAll('button')) b.disabled = true
+function toolButton(label, title, onClick) {
+  const b = el('button', { type: 'button', class: 'tool', title, 'aria-label': title }, label)
+  b.addEventListener('click', onClick)
+  return b
+}
+
+/** A Show images click (the line's or the menu's): the line's buttons wait for the host's answer (one press loads once). */
+function press(msg) {
+  if (win && win.line) for (const b of win.line.querySelectorAll('button')) b.disabled = true
   ccPanel.post(msg)
 }
 
-/** Shown in Original when Reader offers the selection menu (exported for the page test through the source). */
-const ORIGINAL_HINT = 'To add a note or ask about a selection, switch to Reader.'
-
-function line(n, text) {
+function setLine(n, text) {
   n.textContent = text || ''
   n.hidden = !text
 }
 
+function toast(text) {
+  const t = $('toast')
+  t.textContent = text
+  t.hidden = false
+  window.clearTimeout(toastTimer)
+  toastTimer = window.setTimeout(() => (t.hidden = true), 2600)
+}
+
 function onHost(m) {
-  if (!m || typeof m !== 'object' || !win) return
+  if (!m || typeof m !== 'object') return
+  if (m.type === 'menu') return toggleMenu()
+  if (!win) return
   if (m.type === 'asset' && typeof m.id === 'string' && typeof m.dataUrl === 'string') {
     win.assets.set(m.id, m.dataUrl)
     win.doc.setAsset(m.id, m.dataUrl)
     for (const f of win.originals.values()) f.setAsset(m.id, m.dataUrl)
   } else if (m.type === 'images') {
     if (m.hideBar === true) {
-      win.images.replaceChildren()
-      win.images.hidden = true
+      win.line.replaceChildren()
+      win.line.hidden = true
+      win.picturesWaiting = false
     } else {
-      for (const b of win.images.querySelectorAll('button')) b.disabled = false
+      for (const b of win.line.querySelectorAll('button')) b.disabled = false
     }
-    line(win.status, typeof m.status === 'string' ? m.status : '')
+    setLine(win.status, typeof m.status === 'string' ? m.status : '')
+  } else if (m.type === 'read' && typeof m.unread === 'boolean') {
+    win.s.unread = m.unread
+    showUnread(m.unread)
   }
 }

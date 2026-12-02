@@ -79,6 +79,8 @@ test('the page loads rowlogic.js before main.js and has no inline script', () =>
   assert.ok(!/<script>(?!<\/script>)/.test(html.replace(/<script src="[^"]+"( defer)?><\/script>/g, '')))
   const thread = fs.readFileSync(path.join(__dirname, '../panels/thread.html'), 'utf8')
   assert.ok(!/<script>[^<]/.test(thread))
+  // The window's decisions load before its page script (they become its globals).
+  assert.ok(thread.indexOf('src="threadlogic.js"') > 0 && thread.indexOf('src="threadlogic.js"') < thread.indexOf('src="thread.js"'))
 })
 
 test('the panel and the mail window never put text into a page as HTML (the window\'s mail goes through the kit\'s renderer)', () => {
@@ -86,6 +88,7 @@ test('the panel and the mail window never put text into a page as HTML (the wind
   const HTML_SINKS = /\.innerHTML\s*=|outerHTML\s*=|insertAdjacentHTML|document\.write|createContextualFragment/g
   assert.deepEqual(strip('main.js').match(HTML_SINKS), null)
   assert.deepEqual(strip('thread.js').match(HTML_SINKS), null)
+  assert.deepEqual(strip('threadlogic.js').match(HTML_SINKS), null)
 })
 
 test('headerSpec: the last poll and the account, refresh busy while polling, off before sign-in', () => {

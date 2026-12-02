@@ -313,3 +313,53 @@ test('mail layout: remote pictures are placeholders; the bar counts the ones not
   assert.equal(imagesBar(1, {}).includes('1 remote image is not shown'), true)
 })
 
+// ---- the mail window page's decisions (panels/threadlogic.js) ----
+
+const TL = require('../panels/threadlogic')
+
+test('the ⋯ menu: the view switch on a mail with an original, the pictures\' actions while some wait and as the copy may', () => {
+  const owner = { hasOriginal: true, sender: 'ann@example.com', picturesWaiting: true, images: { show: true, always: 'ann@example.com' } }
+  assert.deepEqual(TL.menuItems(owner, 'original'), [
+    { id: 'heading', kind: 'heading', label: 'Show mail from ann@example.com' },
+    { id: 'original', kind: 'radio', label: 'As the sender designed it', checked: true },
+    { id: 'reader', kind: 'radio', label: 'Simple text', checked: false },
+    { id: 'showImages', kind: 'action', label: 'Show images' },
+    { id: 'alwaysShow', kind: 'action', label: 'Always show from ann@example.com' },
+  ])
+  // No original: no view items. No pictures waiting (or shown already): no picture items.
+  assert.deepEqual(TL.menuItems({ ...owner, hasOriginal: false }, 'reader').map((x) => x.id), ['showImages', 'alwaysShow'])
+  assert.deepEqual(TL.menuItems({ ...owner, picturesWaiting: false }, 'reader').map((x) => x.id), ['heading', 'original', 'reader'])
+  assert.deepEqual(TL.menuItems({ hasOriginal: false, picturesWaiting: false, images: null }, 'reader'), [])
+  // A write guest: Show images, never Always show (the host's projectFor gives it no address).
+  assert.deepEqual(TL.menuItems({ ...owner, images: { show: true, always: '' } }, 'reader').map((x) => x.id), ['heading', 'original', 'reader', 'showImages'])
+})
+
+test('a read guest\'s copy: no Show images, no Always show, no remembered view; its own Notes and view controls only', () => {
+  const read = TL.pageAccess('read')
+  assert.deepEqual(read, { write: false, owner: false, ownTools: true })
+  assert.deepEqual(TL.pageAccess('write'), { write: true, owner: false, ownTools: false })
+  assert.deepEqual(TL.pageAccess('owner'), { write: true, owner: true, ownTools: false })
+  // Anything else (a missing or unknown access) is read.
+  assert.deepEqual(TL.pageAccess(undefined), read)
+  // The state a read copy gets (projectFor): no picture actions, so its menu has the view switch alone.
+  const items = TL.menuItems({ hasOriginal: true, sender: 'ann@example.com', picturesWaiting: true, images: { show: false, always: '' } }, 'reader')
+  assert.deepEqual(items.map((x) => x.id), ['heading', 'original', 'reader'])
+  // Its switch stays in its own copy and says so.
+  assert.equal(TL.viewToast(false, 'ann@example.com', 'original'), 'Shown as the sender designed it in this window only.')
+  assert.equal(TL.viewToast(true, 'ann@example.com', 'reader'), 'Mail from ann@example.com will open as simple text.')
+  // Its Notes control opens the drawer on Notes, and closes it when Notes is what it shows.
+  assert.deepEqual(TL.drawerStep({ toggle: true, tab: 'notes' }, { isOpen: false, selected: 'ask' }), { do: 'open', tab: 'notes' })
+  assert.deepEqual(TL.drawerStep({ toggle: true, tab: 'notes' }, { isOpen: true, selected: 'notes' }), { do: 'close' })
+})
+
+test('the drawer requests and the pictures line', () => {
+  // The header's Ask: a toggle on the last tab chosen.
+  assert.deepEqual(TL.drawerStep({ toggle: true }, { isOpen: true, selected: 'notes' }), { do: 'toggle' })
+  assert.deepEqual(TL.drawerStep({ tab: 'ask' }, { isOpen: false }), { do: 'open', tab: 'ask' })
+  assert.equal(TL.drawerStep(null, {}), null)
+  assert.equal(TL.barCount('4 remote images are not shown (senders can track when you open mail).'), 4)
+  assert.equal(TL.barCount(''), 0)
+  assert.equal(TL.picturesLine(4), '4 pictures hidden')
+  assert.equal(TL.picturesLine(1), '1 picture hidden')
+  assert.equal(TL.picturesLine(0), '')
+})

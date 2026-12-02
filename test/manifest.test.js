@@ -34,7 +34,7 @@ test('the manifest: id, api, entry points and files exist', () => {
   }
   assert.deepEqual(manifest.services.uses, { triage: 1, jira: 1 })
   assert.deepEqual(manifest.services.provides, { 'inbox-feed': 2 })
-  assert.equal(manifest.version, '0.9.0')
+  assert.equal(manifest.version, '0.10.0')
   assert.equal(manifest.contributes.cli[0].name, 'gmail')
 })
 
