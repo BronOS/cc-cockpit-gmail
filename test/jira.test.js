@@ -9,7 +9,7 @@ const assert = require('node:assert/strict')
 const host = require('../dist/host')
 const J = require('../dist/lib/jira')
 const { esc } = require('../dist/lib/entities')
-const { fakeGmail, fakeOAuth, fakeCtx, fakeTriage, fakeJiraService, kitView, tokens, fixture, NOW, T, JIRA_SITE, OWNER, WRITER, READER } = require('./fakes')
+const { withOrigin, fakeGmail, fakeOAuth, fakeCtx, fakeTriage, fakeJiraService, kitView, tokens, fixture, NOW, T, JIRA_SITE, OWNER, WRITER, READER } = require('./fakes')
 
 const CLIENT_FILE = JSON.stringify(fixture('client_secret.json'))
 const JIRA = 'Acme Jira <jira@acme.atlassian.net>'
@@ -272,9 +272,13 @@ const openIssueCalls = (b) => b.jira.calls.filter((c) => c[0] === 'openIssue')
 /** Our item buttons on an inbox-item overlay of `id` opened by `opener` (the Jira plugin by default). */
 async function itemButtons(b, id, opener = 'cockpit.jira') {
   const p = b.ctx.buttonProviders.find((x) => x.name === 'inbox-item')
-  return p.provider({ type: { name: 'inbox-item', data: { source: 'bronos.gmail', id } }, title: 'x', opener })
+  const info = { type: { name: 'inbox-item', data: { source: 'bronos.gmail', id } }, title: 'x', opener }
+  // Each with the overlay's info the app passes to its run at the press.
+  return (await p.provider(info)).map((x) => ({ ...x, info }))
 }
-const shape = (list) => list.map(({ run, ...rest }) => rest)
+const shape = (list) => list.map(({ run, info, ...rest }) => rest)
+/** A type button's press as the app makes it: the overlay's info and who clicked, under that view. */
+const press = (button, from) => withOrigin(from, () => button.run(button.info, from))
 const ownMessages = (o, copy, type) => kitView(o, copy).own.filter((m) => m.type === type)
 
 /** Open a row's window from the panel, connect the copies, and wait until each has the mail. */
@@ -403,32 +407,108 @@ test('"The mail" opens the mail window and closes Jira\'s; "Issue KEY" opens the
   const b = await signedIn({ jira: withFrom(), extraThreads: personThread() })
   await b.ctx.sendPanel({ type: 'open', id: PERSON })
   const mail = (await itemButtons(b, PERSON)).find((x) => x.id === 'mail')
-  // A read guest's click, or one the app named no access for: refused, nothing opens.
-  assert.equal(await mail.run({}, READER), undefined)
-  assert.equal(await mail.run({}), undefined)
-  assert.equal(b.ctx.overlays.length, 0)
-  // A write guest's: the mail window (never through openIssue again), then { close: true }.
+  // The owner's only: a guest's press, or one the app named no access for, is refused with the reason; nothing opens.
   const calls = openIssueCalls(b).length
-  assert.deepEqual(await mail.run({}, WRITER), { close: true })
+  for (const from of [READER, WRITER, undefined]) await assert.rejects(press(mail, from), /Only the owner can switch between the issue and the mail/)
+  assert.equal(b.ctx.overlays.length, 0)
+  // The owner's: the mail window (never through openIssue again), then { close: true }.
+  assert.deepEqual(await press(mail, OWNER), { close: true })
   assert.equal(openIssueCalls(b).length, calls)
   const o = b.ctx.overlays[0]
   assert.deepEqual(o.spec.type, { name: 'inbox-item', data: { source: 'bronos.gmail', id: PERSON } })
   assert.deepEqual(o.spec.buttons[0], { id: 'issue', label: 'Issue ABC-5', slot: 'start' })
   o.connect(OWNER)
-  await until(() => kitView(o, 'c-owner').phase === 'ready')
-  // "Issue KEY": a read guest's click does nothing; the owner's opens the issue with what the mail was about, then closes.
+  o.connect(WRITER)
+  await until(() => kitView(o, 'c-owner').phase === 'ready' && kitView(o, 'c-write').phase === 'ready')
+  // "Issue KEY": a read guest's click does nothing; a write guest's gets a toast in its own copies and nothing opens.
   o.click('issue', READER)
-  await new Promise((r) => setTimeout(r, 20))
+  await o.click('issue', WRITER)
   assert.equal(openIssueCalls(b).length, calls)
   assert.equal(o.closed, false)
-  o.click('issue', OWNER)
-  await until(() => o.closed)
+  assert.deepEqual(ownMessages(o, 'c-write', 'notice'), [{ type: 'notice', text: 'Only the owner can switch between the issue and the mail.' }])
+  assert.deepEqual(ownMessages(o, 'c-owner', 'notice'), [])
+  // The owner's opens the issue with what the mail was about, under the owner's view (the handler returns its
+  // work, so the view travels with it), then closes.
+  await o.click('issue', OWNER)
+  assert.equal(o.closed, true)
   assert.deepEqual(openIssueCalls(b).at(-1), ['openIssue', 'ABC-5', { from: { source: 'bronos.gmail', id: PERSON, why: 'Ann Smith commented', at: NOW - 60000 } }])
+  assert.deepEqual(b.jira.origins.at(-1), OWNER)
   // A refused mail window: "The mail" throws (core keeps Jira's window open).
   b.ctx.overlay.start = () => {
     throw new Error('3 overlays open')
   }
-  await assert.rejects(mail.run({}, OWNER), /3 overlays open/)
+  await assert.rejects(press(mail, OWNER), /3 overlays open/)
+  await b.h.stop()
+})
+
+test('the from Gmail sends is one Jira takes: no not-plain characters in why, never a time of 0 or less', async () => {
+  const ch = (...cps) => String.fromCodePoint(...cps)
+  // A direction mark, an emoji's joiner, a line separator, a byte-order mark: gone or a space, never sent.
+  const subject = `[Acme] (ABC-7) Fix ${ch(0x1f469, 0x200d, 0x1f4bb)} build${ch(0x200f)}${ch(0x2028)}now${ch(0xfeff)}`
+  assert.equal(J.mailWhy({ from: 'Acme Jira', snippet: '' }, subject, 'ABC-7'), `[Acme] (ABC-7) Fix ${ch(0x1f469, 0x1f4bb)} build now`)
+  assert.equal(J.mailWhy({ from: `Ann${ch(0x202e)} Smith (Jira)`, snippet: 'Ann Smith commented' }, '', 'ABC-7'), 'Ann Smith commented')
+  // A cut never ends in half an emoji.
+  const long = J.mailWhy({ from: 'Jira', snippet: '' }, 'x'.repeat(118) + ch(0x1f469) + 'y', 'ABC-7')
+  const beforeEllipsis = long.charCodeAt(long.length - 2)
+  assert.ok(long.length <= J.WHY_MAX && long.endsWith('…') && !(beforeEllipsis >= 0xd800 && beforeEllipsis <= 0xdbff), long)
+  // at: the Jira message's time, else the row's, else none (then Gmail's own window).
+  const row = (at, rowAt) => ({ kind: 'thread', at: rowAt, facts: { subject: '(ABC-7) x' }, thread: { messages: [{ from: 'Jira <jira@acme.atlassian.net>', address: 'jira@acme.atlassian.net', subject: '(ABC-7) x', snippet: '', at }] } })
+  const j = { site: JIRA_SITE, senders: ['jira@acme.atlassian.net'] }
+  assert.equal(J.mailIssue(row(5, 9), j).at, 5)
+  assert.equal(J.mailIssue(row(0, 9), j).at, 9)
+  assert.equal(J.mailIssue(row(undefined, -1), j).at, null)
+  assert.equal(J.mailFrom([{ from: 'Ann <ann@x.com>', address: 'ann@x.com', at: 7 }], j, 's', 'ABC-7').at, 7)
+  assert.equal(J.mailFrom([], j, 's', 'ABC-7').at, null)
+  // Through the host: the fake Jira checks `from` as Jira does, and answers `from: true` only for one it took.
+  const ODD = '18f0a1b2c3d4e5d7'
+  const odd = { [ODD]: thread(ODD, msg(ODD, { subject, snippet: 'Ann Smith changed the priority', from: 'Ann Smith (Jira) <jira@acme.atlassian.net>', at: NOW - 1000, read: true })) }
+  const b = await signedIn({ jira: withFrom(), extraThreads: odd })
+  await b.ctx.sendPanel({ type: 'open', id: ODD })
+  const sent = openIssueCalls(b).at(-1)[2].from
+  assert.equal(sent.why, `[Acme] (ABC-7) Fix ${ch(0x1f469, 0x1f4bb)} build now`)
+  assert.equal(sent.at, NOW - 1000)
+  assert.equal(b.ctx.overlays.length, 0, 'Jira took it: no mail window')
+  assert.equal((await itemButtons(b, ODD))[0].id, 'mail')
+  await b.h.stop()
+})
+
+test('a Jira that drops the from is no hand-over: the id is forgotten, the mail window opens, nothing is marked read', async () => {
+  const b = await signedIn({ jira: withFrom({ dropFrom: true }), project: { markReadOnOpen: true } })
+  await b.ctx.sendPanel({ type: 'open', id: ID.mention })
+  assert.equal(openIssueCalls(b).length, 1)
+  assert.equal(b.ctx.overlays.length, 1, 'the mail window as well')
+  assert.deepEqual(b.ctx.overlays[0].spec.buttons[0], { id: 'issue', label: 'Issue ABC-2', slot: 'start' })
+  assert.deepEqual(await itemButtons(b, ID.mention), [], 'no buttons on its plain window')
+  await b.h.writesIdle()
+  assert.equal(b.gmail.calls.filter((x) => x.method !== 'GET').length, 0)
+  // "Issue KEY" with no hand-over keeps the mail window (Jira's has no way back to it).
+  const o = b.ctx.overlays[0]
+  o.connect(OWNER)
+  await until(() => kitView(o, 'c-owner').phase === 'ready')
+  await o.click('issue', OWNER)
+  assert.equal(openIssueCalls(b).length, 2)
+  assert.equal(o.closed, false)
+  await b.h.stop()
+})
+
+test('Gmail\'s buttons on Jira\'s window are checked again at the press; a second open keeps the first keep-open', async () => {
+  const b = await signedIn({ jira: withFrom() })
+  await b.ctx.provided['inbox-feed'].act(ID.mention, 'open', { closeOnAction: false })
+  const [mail, markRead] = await itemButtons(b, ID.mention)
+  assert.deepEqual([mail.id, markRead.id], ['mail', 'markRead'])
+  // The project picked another jira provider since the list was built: refused, nothing written.
+  const provider = b.ctx.services.provider
+  b.ctx.services.provider = () => 'example.jira2'
+  await assert.rejects(press(markRead, OWNER), /no longer gets Gmail's buttons/)
+  await assert.rejects(press(mail, OWNER), /no longer gets Gmail's buttons/)
+  assert.equal(b.gmail.calls.filter((x) => x.method !== 'GET').length, 0)
+  assert.equal(b.ctx.overlays.length, 0)
+  b.ctx.services.provider = provider
+  // Opened again from the panel (which would close after ✓): Jira's window keeps the first open's keep-open.
+  await b.ctx.sendPanel({ type: 'open', id: ID.mention })
+  const [, again] = await itemButtons(b, ID.mention)
+  assert.equal(await press(again, OWNER), undefined, 'kept open')
+  await b.h.writesIdle()
   await b.h.stop()
 })
 
@@ -441,11 +521,11 @@ test('"Issue KEY": a refused open keeps the mail window; a Jira without openIssu
   assert.equal(o.closed, false)
   await b.h.stop()
   const c = await signedIn({ jira: fakeJiraService({ issues: ISSUES, noOpenIssue: true }) })
-  const o2 = await openWin(c, ID.mention, WRITER)
-  o2.click('issue', WRITER)
+  const o2 = await openWin(c, ID.mention, OWNER)
+  o2.click('issue', OWNER)
   await until(() => c.ctx.external.length === 1)
   assert.deepEqual(c.ctx.external, [`${JIRA_SITE}/browse/ABC-2`])
-  assert.deepEqual(c.ctx.externalOpts, [{ view: 'web:3' }])
+  assert.deepEqual(c.ctx.externalOpts, [{ view: 'desktop' }])
   assert.equal(o2.closed, false)
   await c.h.stop()
 })
@@ -456,8 +536,8 @@ test('Inbox\'s keep-open reaches Mark read on a Jira window; markReadOnOpen mark
   await b.ctx.provided['inbox-feed'].act(ID.other, 'open')
   const keep = (await itemButtons(b, ID.mention)).find((x) => x.id === 'markRead')
   const close = (await itemButtons(b, ID.other)).find((x) => x.id === 'markRead')
-  assert.equal(await keep.run({}, OWNER), undefined)
-  assert.deepEqual(await close.run({}, OWNER), { close: true })
+  assert.equal(await press(keep, OWNER), undefined)
+  assert.deepEqual(await press(close, OWNER), { close: true })
   await b.h.stop()
   // markReadOnOpen on: written once Jira's window is up.
   const c = await signedIn({ jira: withFrom(), project: { markReadOnOpen: true } })
@@ -502,7 +582,7 @@ test('the sender line\'s Unread chip follows ✓ / ◉ on an open window, in eve
   const o = await openWin(b, ID.done, OWNER, READER)
   assert.equal(kitView(o, 'c-owner').state.unread, true)
   const read = (await itemButtons(b, ID.done, 'bronos.gmail')).find((x) => x.id === 'markRead')
-  await read.run({}, OWNER)
+  await press(read, OWNER)
   for (const c of ['c-owner', 'c-read']) assert.deepEqual(ownMessages(o, c, 'read').at(-1), { type: 'read', unread: false })
   // A copy that connects later has it in the state.
   o.connect(WRITER)

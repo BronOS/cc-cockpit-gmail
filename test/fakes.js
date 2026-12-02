@@ -351,7 +351,10 @@ function fakeCtx(opts = {}) {
       for (const fn of actionListeners) await fn(id)
     },
     overlay: {
-      start: (spec) => fakeOverlay(ctx, opts, structuredClone(spec), ctx.overlays),
+      start: (spec) => {
+        if (guestOrigin()) throw new Error(GUEST_REFUSAL)
+        return fakeOverlay(ctx, opts, structuredClone(spec), ctx.overlays)
+      },
     },
     sessions: {
       async list() {
@@ -482,7 +485,7 @@ function fakeOverlay(ctx, opts, spec, list) {
   }
   o.send = (m, from) => o.listeners.forEach((fn) => fn(structuredClone(m), from === undefined ? undefined : structuredClone(from)))
   o.sent = (copy) => o.posts.filter((p) => p.copy === copy).map((p) => p.message)
-  o.click = (id, from) => o.buttonHandlers[id](from)
+  o.click = (id, from) => withOrigin(from, () => o.buttonHandlers[id](from))
   const handle = {
     result,
     post(message, options) {
@@ -585,6 +588,38 @@ function fakeTriage() {
 
 const JIRA_SITE = 'https://acme.atlassian.net'
 
+/*
+ * The app's origin view of a plugin's calls: a button handler's view follows its work only while the handler's
+ * returned promise is pending (a dropped promise loses it, and main then reads the call as the desktop's), and main
+ * refuses an overlay opened under a guest's view. Tests in one file run one at a time, so one list does.
+ */
+const origins = []
+function withOrigin(from, fn) {
+  const mark = { from }
+  origins.push(mark)
+  const drop = () => origins.splice(origins.indexOf(mark), 1)
+  let r
+  try {
+    r = fn()
+  } catch (e) {
+    drop()
+    throw e
+  }
+  if (r && typeof r.then === 'function') return Promise.resolve(r).finally(drop)
+  drop()
+  return r
+}
+const originNow = () => (origins.length ? origins[origins.length - 1].from : null)
+const guestOrigin = () => origins.some((m) => !m.from || typeof m.from !== 'object' || m.from.access !== 'owner')
+const GUEST_REFUSAL = "overlay: refused from a guest's view"
+
+// What the Jira plugin takes as `from` (else it drops it and opens a plain issue window): a one-line `why` of 1 to
+// 120 characters with none of its not-plain characters, and a positive `at`.
+const JIRA_NOT_PLAIN = /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/
+function jiraTakesFrom(f) {
+  return Boolean(f) && typeof f === 'object' && typeof f.source === 'string' && typeof f.id === 'string' && typeof f.why === 'string' && f.why.length > 0 && f.why.length <= 120 && !JIRA_NOT_PLAIN.test(f.why) && Number.isFinite(f.at) && f.at > 0
+}
+
 /**
  * A fake bronos.jira `jira` service: `issues` key -> what issue() answers (merged over a default open
  * issue). `issueDelay` (ms), `site` (what site() answers). openIssue (v2, Jira 0.9.0) opens the issue's window;
@@ -614,14 +649,19 @@ function fakeJiraService(opts = {}) {
   }
   if (!opts.noOpenIssue) {
     // `opts.openFrom`: a Jira that takes `from` (its site() says so, its answer too); `opts.openIssueDelay`: answers late.
+    // Jira's window is an overlay: refused under a guest's view, like the app; `origins` records the view each call had.
+    j.origins = []
     j.openIssue = async (key, o) => {
       j.calls.push(['openIssue', key, o])
+      j.origins.push(originNow())
+      if (guestOrigin()) throw new Error(GUEST_REFUSAL)
       if (opts.openIssueDelay) await sleep(opts.openIssueDelay)
       if (opts.openIssueError) throw new Error(opts.openIssueError)
-      return { opened: true, ...(opts.openFrom && o && o.from ? { from: true } : {}) }
+      // `opts.dropFrom`: a Jira that drops every `from` (a rule Gmail does not know): its plain window, no `from: true`.
+      return { opened: true, ...(opts.openFrom && !opts.dropFrom && o && jiraTakesFrom(o.from) ? { from: true } : {}) }
     }
   }
   return j
 }
 
-module.exports = { fakeOverlay, kitView, until, OWNER, WRITER, READER, fakeJiraService, JIRA_SITE, fakeGmail, fakeOAuth, fakeSecrets, fakeStorage, fakeCtx, fakeTriage, tokens, fixture, tmpDir, picture, json, API, ME, NOW, T, CLIENT_ID, CLIENT_SECRET, SETTINGS_CLIENT }
+module.exports = { withOrigin, fakeOverlay, kitView, until, OWNER, WRITER, READER, fakeJiraService, JIRA_SITE, fakeGmail, fakeOAuth, fakeSecrets, fakeStorage, fakeCtx, fakeTriage, tokens, fixture, tmpDir, picture, json, API, ME, NOW, T, CLIENT_ID, CLIENT_SECRET, SETTINGS_CLIENT }

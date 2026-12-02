@@ -846,13 +846,20 @@ function start(ctx, io = {}) {
   /** Owner or write guest, from the app's `from` only. A missing or malformed `from` refuses: no owner default. */
   const writer = (from) => Boolean(from) && typeof from === 'object' && (from.access === 'owner' || from.access === 'write')
   const isOwner = (from) => Boolean(from) && typeof from === 'object' && from.access === 'owner'
+  // The swaps between a Jira mail's window and its issue's are the owner's (swapToIssue).
+  const OWNER_ONLY = "Only the owner can switch between the issue and the mail."
 
   const openIssueWait = () => (io.openIssueWaitMs === undefined ? OPEN_ISSUE_WAIT_MS : io.openIssueWaitMs)
 
-  /** Remember a mail handed to openIssue (the newest last; the oldest forgotten past HANDED_MAX). */
+  /**
+   * Remember a mail handed to openIssue (the newest last; the oldest forgotten past HANDED_MAX). A live entry keeps the
+   * `keep` it was handed with: a second open of the same mail only brings Jira's window to the front, so the window
+   * still behaves as the first open asked (Inbox's keep-open must not turn into "close after ✓" from the panel).
+   */
   function hand(tid, entry) {
+    const had = handed.get(tid)
     handed.delete(tid)
-    handed.set(tid, entry)
+    handed.set(tid, had ? { ...entry, keep: had.keep } : entry)
     while (handed.size > HANDED_MAX) handed.delete(handed.keys().next().value)
   }
 
@@ -896,15 +903,26 @@ function start(ctx, io = {}) {
     if (!j || j.openFrom !== true) return null
     const m = J.mailIssue(row, j)
     if (!m) return null
+    // No time Jira takes (it refuses 0 or less, and with it the whole `from`): the mail window, with "Issue KEY".
+    if (!m.at) return { opened: false, key: m.key }
     const tid = which.thread
     hand(tid, { keep: keep === true, key: m.key, why: m.why, at: m.at })
+    let answer
     try {
-      await within(jira.openIssue(m.key, { from: { source: ctx.pluginId, id: tid, why: m.why, at: m.at } }), openIssueWait(), 'the Jira plugin')
+      answer = await within(jira.openIssue(m.key, { from: { source: ctx.pluginId, id: tid, why: m.why, at: m.at } }), openIssueWait(), 'the Jira plugin')
     } catch (e) {
       ctx.log.info(`jira: openIssue ${m.key} for ${tid}: ${e && e.message ? e.message : e}; the mail window instead`)
       // A refusal opened nothing: the id is forgotten. Past the wait the issue's window may still come (accepted),
       // so its buttons keep working.
       if (!(e && e.timeout)) handed.delete(tid)
+      return { opened: false, key: m.key }
+    }
+    // Jira says `from: true` when it kept what the mail was about. Without it (it dropped the `from`) its window is a
+    // plain issue: no banner, no ✓ and no way back to the mail, so this is no hand-over: the id is forgotten and the
+    // mail window opens as well (the mail is never marked read on a window that does not show it).
+    if (!answer || answer.from !== true) {
+      ctx.log.info(`jira: openIssue ${m.key} for ${tid} kept no from; the mail window as well`)
+      handed.delete(tid)
       return { opened: false, key: m.key }
     }
     issueOpened(tid, row)
@@ -1018,7 +1036,8 @@ function start(ctx, io = {}) {
       })
       handle.onButton('ask', (from) => openDrawer(win, from))
       handle.onButton('more', (from) => openMenu(win, from))
-      handle.onButton('issue', (from) => void swapToIssue(win, from).catch((e) => ctx.log.warn(`issue ${win.key}: ${e && e.message ? e.message : e}`)))
+      // Returned, not dropped: the app keeps the clicking view on the work while the handler's promise is pending.
+      handle.onButton('issue', (from) => swapToIssue(win, from).catch((e) => ctx.log.warn(`issue ${win.key}: ${e && e.message ? e.message : e}`)))
     }
     // Discuss with Claude (core's header): the mail as text once it is read, else what the feed knows of it.
     if (typeof handle.onDiscuss === 'function') {
@@ -1272,13 +1291,18 @@ function start(ctx, io = {}) {
   }
 
   /**
-   * "Issue KEY" on the mail window of a Jira mail (owner and write guests): the issue's window opens first, then
-   * this one closes; a refused open keeps it (and says why in the panel). With a Jira that takes `from`, the
-   * issue's window carries what the mail was about, as an open from the row does. A Jira without openIssue: the
-   * issue's page in the clicking view's browser, and this window stays.
+   * "Issue KEY" on the mail window of a Jira mail, the owner's only: the app refuses an overlay opened from a guest's
+   * view, so a guest's swap could only fail or, with the view lost, act as the owner. A guest's press gets a toast in
+   * that view's copies. The issue's window opens first; this one closes only when Jira took the hand-over (`from:
+   * true`: its window has "The mail" back); a refused open keeps it (the panel says why). A Jira without openIssue:
+   * the issue's page in the clicking view's browser, and this window stays.
    */
   async function swapToIssue(win, from) {
-    if (!writer(from) || !win.issueKey || win.ended || !jiraOn()) return
+    if (!win.issueKey || win.ended || !jiraOn()) return
+    if (!isOwner(from)) {
+      if (writer(from) && typeof win.page.toView === 'function') win.page.toView(from, { type: 'notice', text: OWNER_ONLY })
+      return
+    }
     const key = win.issueKey
     const which = rowId(win.id)
     const tid = which && which.thread ? which.thread : null
@@ -1286,12 +1310,16 @@ function start(ctx, io = {}) {
     let opts = null
     if (j && j.openFrom === true && tid) {
       const had = handed.get(tid)
-      const about = had && had.key === key ? had : win.t ? J.mailFrom(win.t.messages.map(compactMessage), j, win.t.title, key) : { why: `Mail about ${key}`, at: 0 }
-      hand(tid, { keep: win.keep === true, key, why: about.why, at: about.at })
-      opts = { from: { source: ctx.pluginId, id: tid, why: about.why, at: about.at } }
+      // Before the thread is read there is no time to send (Jira refuses 0): a plain open, and this window stays.
+      const about = had && had.key === key ? had : win.t ? J.mailFrom(win.t.messages.map(compactMessage), j, win.t.title, key) : null
+      if (about && about.at) {
+        hand(tid, { keep: win.keep === true, key, why: about.why, at: about.at })
+        opts = { from: { source: ctx.pluginId, id: tid, why: about.why, at: about.at } }
+      }
     }
+    let answer
     try {
-      await within(opts ? jira.openIssue(key, opts) : jira.openIssue(key), openIssueWait(), 'the Jira plugin')
+      answer = await within(opts ? jira.openIssue(key, opts) : jira.openIssue(key), openIssueWait(), 'the Jira plugin')
     } catch (e) {
       const msg = e && e.message ? e.message : String(e)
       // A Jira plugin before 0.9.0 has no openIssue (optional; the service stays major 1): its page in the browser instead.
@@ -1301,6 +1329,12 @@ function start(ctx, io = {}) {
         return
       }
       return setNotice(`Could not open ${key}: ${msg}`, 'error')
+    }
+    // No hand-over (an older Jira, no time to send, or Jira dropped the `from`): its window has no way back to the
+    // mail, so this one stays.
+    if (!opts || !answer || answer.from !== true) {
+      if (opts) handed.delete(tid)
+      return
     }
     if (!win.ended) win.handle.close()
   }
@@ -1384,8 +1418,16 @@ function start(ctx, io = {}) {
     const own = ownItem(info)
     if (!own) return []
     const { item, viaJira } = own
-    const close = viaJira ? viaJira.keep !== true : info.type.data.closeOnAction !== false
-    const run = async (action) => {
+    // At the press, with the overlay's info the app gives then: still ours, the same item, the same kind of window.
+    // The list may be older than a change of the jira pick or of `handed` (main asks again only on some events).
+    const still = (overlay) => {
+      const now = ownItem(overlay)
+      if (!now || now.item.id !== item.id || !now.viaJira !== !viaJira) throw new Error('gmail: this window no longer gets Gmail\'s buttons')
+      return now
+    }
+    const run = async (action, overlay) => {
+      const now = still(overlay)
+      const close = now.viaJira ? now.viaJira.keep !== true : overlay.type.data.closeOnAction !== false
       const r = await feedAct(item.id, action)
       if (r && r.ok === false) {
         setNotice(r.message, 'error')
@@ -1393,17 +1435,19 @@ function start(ctx, io = {}) {
       }
       return close && CLOSING_ACTIONS.has(action) ? { close: true } : undefined
     }
-    const out = item.actions.filter((a) => a.id !== 'open').map((a) => ({ id: a.id, label: a.label, ...(ITEM_ICONS[a.id] ? { icon: ITEM_ICONS[a.id], slot: 'icon' } : {}), run: () => run(a.id) }))
-    if (viaJira) out.unshift({ id: 'mail', label: 'The mail', slot: 'start', run: (_overlay, from) => showMail(item.id, viaJira, from) })
+    const out = item.actions.filter((a) => a.id !== 'open').map((a) => ({ id: a.id, label: a.label, ...(ITEM_ICONS[a.id] ? { icon: ITEM_ICONS[a.id], slot: 'icon' } : {}), run: (overlay) => run(a.id, overlay) }))
+    if (viaJira) out.unshift({ id: 'mail', label: 'The mail', slot: 'start', run: async (overlay, from) => showMail(item.id, still(overlay).viaJira, from) })
     return out
   }
 
   /**
-   * "The mail" on the Jira window of a mail we handed it (owner and write guests): the mail window opens first
-   * (never through openIssue again), then Jira's closes; a refused open throws and keeps it.
+   * "The mail" on the Jira window of a mail we handed it, the owner's only (see swapToIssue: the app refuses an
+   * overlay opened from a guest's view). Type buttons are answered per overlay, so a write guest may see it; the
+   * press throws with the reason, which the app logs. The mail window opens first (never through openIssue again),
+   * then Jira's closes; a refused open throws and keeps it.
    */
   async function showMail(id, entry, from) {
-    if (!writer(from)) return undefined
+    if (!isOwner(from)) throw new Error(OWNER_ONLY)
     await showWindow(rowIdOfItem(id), entry.keep === true, { issueKey: entry.key })
     return { close: true }
   }

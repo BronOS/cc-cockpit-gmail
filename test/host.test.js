@@ -857,19 +857,19 @@ test('overlay buttons: Mark read closes the overlay unless its data says closeOn
   // Off (Inbox asked for the open with its setting off): Mark read stays.
   const [kept] = await provider(info(T.t1, { closeOnAction: false }))
   assert.equal(kept.id, 'markRead')
-  assert.equal(await kept.run(), undefined)
+  assert.equal(await kept.run(info(T.t1, { closeOnAction: false })), undefined)
   // Mark unread: a "look again later" action, never closes (default on included).
   const [unread] = await provider(info(T.t1))
   assert.equal(unread.id, 'markUnread')
-  assert.equal(await unread.run(), undefined)
+  assert.equal(await unread.run(info(T.t1)), undefined)
   // On, the default (no field: an older Inbox, or an open from this panel); junk is not false.
   for (const extra of [{}, { closeOnAction: 'false' }]) {
     const [b] = await provider(info(T.t1, extra))
     assert.equal(b.id, 'markRead')
-    assert.deepEqual(await b.run(), { close: true }, JSON.stringify(extra))
+    assert.deepEqual(await b.run(info(T.t1, extra)), { close: true }, JSON.stringify(extra))
     const [u] = await provider(info(T.t1))
     assert.equal(u.id, 'markUnread')
-    assert.equal(await u.run(), undefined)
+    assert.equal(await u.run(info(T.t1)), undefined)
   }
   // 0.8.0: the window is ours (no reviewer path any more), so an overlay another plugin opened gets no buttons.
   ctx.services.provider = (name) => (name === 'reviewer' ? 'cockpit.reviewer' : null)
@@ -886,9 +886,10 @@ test('closeOnAction on an older app (0.27.0, and one before overlays in every vi
       assert.deepEqual(await b.ctx.provided['inbox-feed'].act(T.t1, 'open', opts), { ok: true })
       await until(() => b.ctx.overlays.length > 0)
       const o = b.ctx.overlays[0]
-      const [markRead] = await provider({ type: o.spec.type, title: 't', opener: 'bronos.gmail' })
+      const info = { type: o.spec.type, title: 't', opener: 'bronos.gmail' }
+      const [markRead] = await provider(info)
       assert.equal(markRead.id, 'markRead', JSON.stringify(app))
-      assert.deepEqual(await markRead.run(), closes ? { close: true } : undefined, JSON.stringify([app, opts]))
+      assert.deepEqual(await markRead.run(info), closes ? { close: true } : undefined, JSON.stringify([app, opts]))
       await b.h.writesIdle()
       await b.h.stop()
     }

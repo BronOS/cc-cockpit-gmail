@@ -373,17 +373,30 @@ ported, its text and the user's site and name not).
   when `site()` says `openFrom: true` (a Jira that shows the banner; an older Jira's openIssue ignores `from`).
   `why` is one line made from the newest Jira message: the sender's name without " (Jira)" and a verb from its
   snippet ("commented", "mentioned you", "created", "moved"), else the subject, else "Mail about KEY", at most 120
-  characters (Jira refuses more); `at` is that message's time. An older Jira, a refusal or no answer in 5 s opens
-  the mail window, with "Issue KEY" in the header (a late Jira window after the timeout is accepted).
+  characters (Jira refuses more), with what Jira refuses as not plain taken out (controls, line and paragraph
+  separators, zero-width characters, direction marks and isolates, the Arabic letter mark, the byte-order mark:
+  Jira drops a `from` that has any). `at` is that message's time, else the row's; with neither (Jira refuses 0 or
+  less) the mail window opens. An older Jira, a refusal or no answer in 5 s opens the mail window, with "Issue KEY"
+  in the header (a late Jira window after the timeout is accepted). A hand-over counts only when Jira's answer says
+  `from: true`: without it Jira opened a plain issue window (no banner, no ✓, no way back), so Gmail forgets the id
+  and opens the mail window as well, and never marks the mail read for it.
 - The hand-over: Gmail keeps the ids it handed to `openIssue` this run (`handed`: id -> `{ keep, key, why, at }`,
-  at most 500, `keep` being Inbox's keep-open). On an `inbox-item` overlay its item buttons appear only when the
-  app's `opener` is the project's picked `jira` provider (`ctx.services.provider('jira')`, asked on every call) and
-  the id is in `handed`, never on the overlay's data alone. There: ✓ / ◉ as on the mail window, and **The mail**
-  (`slot: 'start'`), which opens the mail window (never through `openIssue`), then returns `{ close: true }`.
+  at most 500, `keep` being Inbox's keep-open; a second open of a mail still handed keeps the first `keep`, since
+  Jira only focuses its window). On an `inbox-item` overlay its item buttons appear only when the app's `opener` is
+  the project's picked `jira` provider (`ctx.services.provider('jira')`, asked on every call) and the id is in
+  `handed`, never on the overlay's data alone, and each press checks that again with the overlay's info the app
+  gives then (the list may be older than a change of the pick or of `handed`). There: ✓ / ◉ as on the mail window,
+  and **The mail** (`slot: 'start'`), which opens the mail window (never through `openIssue`), then returns
+  `{ close: true }`.
 - The mail window of a Jira mail has **Issue KEY** (`slot: 'start'`): `openIssue` with the same `from`, then this
-  window closes; a refused open keeps it (a panel notice says why). A Jira without `openIssue`: the issue's page in
-  the clicking view's browser, and the window stays. The swaps are the owner's and write guests' (a read view has
-  no header buttons). Gmail never draws the issue (no `document()`, no `addSources`) and announces nothing.
+  window closes once Jira answered `from: true`; a refused open, or no hand-over, keeps it (a refusal's panel notice
+  says why). A Jira without `openIssue`: the issue's page in the clicking view's browser, and the window stays.
+- The swaps are the owner's only. The app refuses an overlay opened under a guest's view, and its origin view
+  follows a button handler's work only while the handler's returned promise is pending, so both handlers return
+  theirs; a guest's swap could only fail, or with the view lost, act as the owner. A write guest's "Issue KEY" gets
+  a toast in that view ("Only the owner can switch between the issue and the mail."); "The mail" is a type button,
+  answered per overlay, so a write guest may see it, and its press throws that text (the app logs it). A read view
+  has no header buttons. Gmail never draws the issue (no `document()`, no `addSources`) and announces nothing.
 - `ccc gmail status` has a `jira` line (on / off).
 
 ## Read state (0.3.0: mark read / mark unread)

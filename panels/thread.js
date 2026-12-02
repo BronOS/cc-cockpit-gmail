@@ -341,6 +341,7 @@ function toast(text) {
 function onHost(m) {
   if (!m || typeof m !== 'object') return
   if (m.type === 'menu') return toggleMenu()
+  if (m.type === 'notice' && typeof m.text === 'string') return toast(m.text)
   if (!win) return
   if (m.type === 'asset' && typeof m.id === 'string' && typeof m.dataUrl === 'string') {
     win.assets.set(m.id, m.dataUrl)

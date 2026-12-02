@@ -366,8 +366,9 @@ talks to Jira itself, and nothing needs setting up in the Gmail plugin.
   issue) and ✓ / ◉ for the mail; the mail window of a Jira mail has **Issue ABC-123** (back to the issue).
   Which mail: one from Jira whose subject (or its snippet's link) names the issue; a mail that names it
   only in its text opens the mail window with **Issue ABC-123**. With an older Jira plugin, or when Jira
-  refuses or does not answer within 5 s, the mail window opens. Gmail never draws the issue itself, and
-  only the key and that one line go to the Jira plugin, never the mail.
+  refuses or does not answer within 5 s, the mail window opens. Switching between the issue and the mail is
+  yours only: guests cannot. Gmail never draws the issue itself, and only the key and that one line go to
+  the Jira plugin, never the mail.
 
 ## Inbox
 
