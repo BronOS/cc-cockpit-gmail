@@ -69,7 +69,8 @@ function boot(opts = {}) {
   const base = Object.fromEntries(Object.entries({ t1: T.t1, t2: T.t2, t3: T.t3, a1: T.a1, a2: T.a2, a3: T.a3, c1: T.c1 }).map(([k, id]) => [id, fixture(`thread-${k}.json`)]))
   const threads = { ...base, ...jiraThreads(), ...(opts.extraThreads || {}) }
   const unread = [T.t1, T.t2, ID.moved, ID.mention, ID.done, ID.other, ID.link, ID.mixed, ...Object.keys(opts.extraThreads || {})]
-  const gmail = fakeGmail({ tokens: reg, threads, lists: { unread, alerts: [], read: [T.t3] } })
+  // `opts.gmailFail`: the fake's failing routes, live (a test may fail a read after sign-in).
+  const gmail = fakeGmail({ tokens: reg, threads, lists: { unread, alerts: [], read: [T.t3] }, fail: opts.gmailFail })
   const oauth = fakeOAuth(reg)
   const jira = opts.jira === null ? null : opts.jira || fakeJiraService({ issues: ISSUES })
   const triage = opts.triage === null ? null : fakeTriage()
@@ -512,6 +513,48 @@ test('Gmail\'s buttons on Jira\'s window are checked again at the press; a secon
   await b.h.stop()
 })
 
+test('a new Jira window takes its own open\'s keep-open; only a window Jira just focused keeps the earlier one', async () => {
+  const markRead = async (b) => (await itemButtons(b, ID.mention)).find((x) => x.id === 'markRead')
+  // From the panel (closes after ✓), Jira's window closed, then from Inbox with its keep-open: ✓ keeps it.
+  const b = await signedIn({ jira: withFrom() })
+  await b.ctx.sendPanel({ type: 'open', id: ID.mention })
+  b.jira.closeWindow(ID.mention)
+  await b.ctx.provided['inbox-feed'].act(ID.mention, 'open', { closeOnAction: false })
+  assert.equal(openIssueCalls(b).length, 2)
+  assert.equal(await press(await markRead(b), OWNER), undefined, 'kept open, as Inbox asked')
+  await b.h.writesIdle()
+  await b.h.stop()
+  // The reverse: from Inbox with keep-open, closed, then from the panel: ✓ closes.
+  const c = await signedIn({ jira: withFrom() })
+  await c.ctx.provided['inbox-feed'].act(ID.mention, 'open', { closeOnAction: false })
+  c.jira.closeWindow(ID.mention)
+  await c.ctx.sendPanel({ type: 'open', id: ID.mention })
+  assert.deepEqual(await press(await markRead(c), OWNER), { close: true })
+  await c.h.writesIdle()
+  await c.h.stop()
+})
+
+test('"Issue KEY" before the thread is read sends the row\'s time; an owner on a browser view keeps that view', async () => {
+  const fail = {}
+  const b = await signedIn({ jira: withFrom({ dropFrom: true }), gmailFail: fail })
+  // Jira drops the first hand-over (the id is forgotten) and the thread cannot be read: the window has no mail.
+  fail[`thread:${ID.mention}`] = 500
+  await b.ctx.sendPanel({ type: 'open', id: ID.mention }).catch(() => {})
+  const o = b.ctx.overlays[0]
+  assert.ok(o, 'the mail window')
+  b.jira.opts.dropFrom = false
+  const OWNER_WEB = { view: 'web:5', access: 'owner', copy: 'c-owner-web' }
+  o.connect(OWNER_WEB)
+  await until(() => kitView(o, 'c-owner-web').phase === 'failed')
+  await o.click('issue', OWNER_WEB)
+  const from = openIssueCalls(b).at(-1)[2].from
+  assert.ok(Number.isFinite(from.at) && from.at > 0, 'the row\'s time')
+  assert.equal(from.id, ID.mention)
+  assert.deepEqual(b.jira.origins.at(-1), OWNER_WEB, 'under the owner\'s browser view')
+  assert.equal(o.closed, true, 'Jira took it: the mail window closes')
+  await b.h.stop()
+})
+
 test('"Issue KEY": a refused open keeps the mail window; a Jira without openIssue opens the issue page in the clicking view', async () => {
   const b = await signedIn({ jira: withFrom({ openIssueError: 'jira: too many windows open' }) })
   const o = await openWin(b, ID.mention, OWNER)
@@ -521,11 +564,12 @@ test('"Issue KEY": a refused open keeps the mail window; a Jira without openIssu
   assert.equal(o.closed, false)
   await b.h.stop()
   const c = await signedIn({ jira: fakeJiraService({ issues: ISSUES, noOpenIssue: true }) })
-  const o2 = await openWin(c, ID.mention, OWNER)
-  o2.click('issue', OWNER)
+  const OWNER_WEB = { view: 'web:5', access: 'owner', copy: 'c-owner-web' }
+  const o2 = await openWin(c, ID.mention, OWNER_WEB)
+  o2.click('issue', OWNER_WEB)
   await until(() => c.ctx.external.length === 1)
   assert.deepEqual(c.ctx.external, [`${JIRA_SITE}/browse/ABC-2`])
-  assert.deepEqual(c.ctx.externalOpts, [{ view: 'desktop' }])
+  assert.deepEqual(c.ctx.externalOpts, [{ view: 'web:5' }], 'in the clicking browser view')
   assert.equal(o2.closed, false)
   await c.h.stop()
 })

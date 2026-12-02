@@ -376,13 +376,14 @@ ported, its text and the user's site and name not).
   characters (Jira refuses more), with what Jira refuses as not plain taken out (controls, line and paragraph
   separators, zero-width characters, direction marks and isolates, the Arabic letter mark, the byte-order mark:
   Jira drops a `from` that has any). `at` is that message's time, else the row's; with neither (Jira refuses 0 or
-  less) the mail window opens. An older Jira, a refusal or no answer in 5 s opens the mail window, with "Issue KEY"
+  less) the mail window opens; "Issue KEY" pressed before the thread is read takes them from the row too. An older Jira, a refusal or no answer in 5 s opens the mail window, with "Issue KEY"
   in the header (a late Jira window after the timeout is accepted). A hand-over counts only when Jira's answer says
   `from: true`: without it Jira opened a plain issue window (no banner, no ✓, no way back), so Gmail forgets the id
   and opens the mail window as well, and never marks the mail read for it.
 - The hand-over: Gmail keeps the ids it handed to `openIssue` this run (`handed`: id -> `{ keep, key, why, at }`,
-  at most 500, `keep` being Inbox's keep-open; a second open of a mail still handed keeps the first `keep`, since
-  Jira only focuses its window). On an `inbox-item` overlay its item buttons appear only when the app's `opener` is
+  at most 500, `keep` being Inbox's keep-open: each open hands its own, except when Jira answers `focused: true`
+  (it only brought its open window of that mail to the front, which still behaves as the open that made it asked);
+  Gmail cannot see Jira's window close, so only that answer tells the two apart). On an `inbox-item` overlay its item buttons appear only when the app's `opener` is
   the project's picked `jira` provider (`ctx.services.provider('jira')`, asked on every call) and the id is in
   `handed`, never on the overlay's data alone, and each press checks that again with the overlay's info the app
   gives then (the list may be older than a change of the pick or of `handed`). There: ✓ / ◉ as on the mail window,

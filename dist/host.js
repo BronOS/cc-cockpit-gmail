@@ -852,15 +852,24 @@ function start(ctx, io = {}) {
   const openIssueWait = () => (io.openIssueWaitMs === undefined ? OPEN_ISSUE_WAIT_MS : io.openIssueWaitMs)
 
   /**
-   * Remember a mail handed to openIssue (the newest last; the oldest forgotten past HANDED_MAX). A live entry keeps the
-   * `keep` it was handed with: a second open of the same mail only brings Jira's window to the front, so the window
-   * still behaves as the first open asked (Inbox's keep-open must not turn into "close after ✓" from the panel).
+   * Remember a mail handed to openIssue (the newest last; the oldest forgotten past HANDED_MAX). Each open hands its
+   * own `keep`; handedOver puts back the earlier one when Jira only focused its open window.
    */
   function hand(tid, entry) {
-    const had = handed.get(tid)
     handed.delete(tid)
-    handed.set(tid, had ? { ...entry, keep: had.keep } : entry)
+    handed.set(tid, entry)
     while (handed.size > HANDED_MAX) handed.delete(handed.keys().next().value)
+  }
+
+  /**
+   * A hand-over Jira took (`from: true`). When Jira only brought its open window of the same mail to the front
+   * (`focused: true`), that window still behaves as the open that made it asked, so the entry keeps that `keep`
+   * (Inbox's keep-open must not turn into "close after ✓" from the panel, nor the reverse); a new window takes the
+   * new one. Gmail cannot see Jira's window close, so only Jira's answer can tell the two apart.
+   */
+  function handedOver(tid, had, answer) {
+    const now = handed.get(tid)
+    if (now && had && answer.focused === true && had.key === now.key) handed.set(tid, { ...now, keep: had.keep })
   }
 
   /**
@@ -906,6 +915,7 @@ function start(ctx, io = {}) {
     // No time Jira takes (it refuses 0 or less, and with it the whole `from`): the mail window, with "Issue KEY".
     if (!m.at) return { opened: false, key: m.key }
     const tid = which.thread
+    const had = handed.get(tid)
     hand(tid, { keep: keep === true, key: m.key, why: m.why, at: m.at })
     let answer
     try {
@@ -925,6 +935,7 @@ function start(ctx, io = {}) {
       handed.delete(tid)
       return { opened: false, key: m.key }
     }
+    handedOver(tid, had, answer)
     issueOpened(tid, row)
     return { opened: true }
   }
@@ -1308,10 +1319,18 @@ function start(ctx, io = {}) {
     const tid = which && which.thread ? which.thread : null
     const j = await jiraSite.get(JIRA_SITE_WAIT_MS)
     let opts = null
+    let swapHad = null
     if (j && j.openFrom === true && tid) {
       const had = handed.get(tid)
-      // Before the thread is read there is no time to send (Jira refuses 0): a plain open, and this window stays.
-      const about = had && had.key === key ? had : win.t ? J.mailFrom(win.t.messages.map(compactMessage), j, win.t.title, key) : null
+      swapHad = had
+      let about = had && had.key === key ? had : win.t ? J.mailFrom(win.t.messages.map(compactMessage), j, win.t.title, key) : null
+      // Before the thread is read (or a read that gave no time): what the row says, as an open from the row does.
+      if (!about || !about.at) {
+        const row = rowOf(win.id)
+        const m = row ? J.mailIssue(row, j) : null
+        if (m && m.key === key && m.at) about = m
+      }
+      // No time at all (Jira refuses 0): a plain open, and this window stays.
       if (about && about.at) {
         hand(tid, { keep: win.keep === true, key, why: about.why, at: about.at })
         opts = { from: { source: ctx.pluginId, id: tid, why: about.why, at: about.at } }
@@ -1336,6 +1355,7 @@ function start(ctx, io = {}) {
       if (opts) handed.delete(tid)
       return
     }
+    handedOver(tid, swapHad, answer)
     if (!win.ended) win.handle.close()
   }
 

@@ -616,8 +616,9 @@ const GUEST_REFUSAL = "overlay: refused from a guest's view"
 // What the Jira plugin takes as `from` (else it drops it and opens a plain issue window): a one-line `why` of 1 to
 // 120 characters with none of its not-plain characters, and a positive `at`.
 const JIRA_NOT_PLAIN = /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/
-function jiraTakesFrom(f) {
-  return Boolean(f) && typeof f === 'object' && typeof f.source === 'string' && typeof f.id === 'string' && typeof f.why === 'string' && f.why.length > 0 && f.why.length <= 120 && !JIRA_NOT_PLAIN.test(f.why) && Number.isFinite(f.at) && f.at > 0
+// Jira also trims `why` (blank is refused) and takes a `source` only when it is the calling plugin.
+function jiraTakesFrom(f, caller) {
+  return Boolean(f) && typeof f === 'object' && f.source === caller && typeof f.id === 'string' && f.id.length > 0 && typeof f.why === 'string' && f.why.trim().length > 0 && f.why.length <= 120 && !JIRA_NOT_PLAIN.test(f.why) && Number.isFinite(f.at) && f.at > 0
 }
 
 /**
@@ -651,6 +652,11 @@ function fakeJiraService(opts = {}) {
     // `opts.openFrom`: a Jira that takes `from` (its site() says so, its answer too); `opts.openIssueDelay`: answers late.
     // Jira's window is an overlay: refused under a guest's view, like the app; `origins` records the view each call had.
     j.origins = []
+    // Jira's open windows of handed mails (`source:id`): a second open of one only focuses it (`focused: true`);
+    // `j.closeWindow(id)` is the person closing it.
+    j.windows = new Set()
+    j.opts = opts // live: a test may change what this Jira does between calls
+    j.closeWindow = (id) => j.windows.delete(`${opts.caller || 'bronos.gmail'}:${id}`)
     j.openIssue = async (key, o) => {
       j.calls.push(['openIssue', key, o])
       j.origins.push(originNow())
@@ -658,7 +664,11 @@ function fakeJiraService(opts = {}) {
       if (opts.openIssueDelay) await sleep(opts.openIssueDelay)
       if (opts.openIssueError) throw new Error(opts.openIssueError)
       // `opts.dropFrom`: a Jira that drops every `from` (a rule Gmail does not know): its plain window, no `from: true`.
-      return { opened: true, ...(opts.openFrom && !opts.dropFrom && o && jiraTakesFrom(o.from) ? { from: true } : {}) }
+      if (!(opts.openFrom && !opts.dropFrom && o && jiraTakesFrom(o.from, opts.caller || 'bronos.gmail'))) return { opened: true }
+      const w = `${o.from.source}:${o.from.id}`
+      const focused = j.windows.has(w)
+      j.windows.add(w)
+      return { opened: true, from: true, ...(focused ? { focused: true } : {}) }
     }
   }
   return j
