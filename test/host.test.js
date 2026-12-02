@@ -496,7 +496,11 @@ test('Open: the mail window, a perView overlay asked for before the thread is re
   // The row's subject (its newest mail's): the thread is not read yet when the window starts.
   assert.equal(o.spec.title, 'Re: Q4 budget')
   assert.deepEqual(o.spec.notes, { key: `gmail:${T.t1}` })
-  assert.deepEqual(o.spec.buttons, [{ id: 'browser', label: 'Open in Gmail ↗' }])
+  assert.deepEqual(o.spec.buttons, [
+    { id: 'ask', label: 'Ask' },
+    { id: 'open-gmail', label: 'Open in Gmail', icon: 'open-external', slot: 'icon' },
+    { id: 'more', label: 'More: view and pictures', icon: 'icons/more.svg', slot: 'icon' },
+  ])
   assert.deepEqual(o.spec.type, { name: 'inbox-item', data: { source: 'bronos.gmail', id: T.t1 } })
   const v = kitView(o, 'c-owner')
   assert.equal(v.init.access, 'owner')
@@ -515,9 +519,9 @@ test('Open: the mail window, a perView overlay asked for before the thread is re
   assert.match(s.aside, /Open in Gmail/)
   assert.match(s.aside, /3 \(1 unread\)/)
   assert.equal(s.start, 'end', 'a thread of several mails opens at its newest')
-  assert.equal(s.chip, null)
-  // Open in Gmail (the toolbar button): the thread's link, in the clicking view's browser.
-  o.click('browser', OWNER)
+  assert.equal(s.unread, true, 'the sender line shows Unread')
+  // Open in Gmail (the header's ↗): the thread's link, in the clicking view's browser.
+  o.click('open-gmail', OWNER)
   await until(() => ctx.external.length === 1)
   assert.equal(ctx.external[0], `https://mail.google.com/mail/?authuser=me%40example.com#all/${T.t1}`)
   assert.deepEqual(ctx.externalOpts[0], { view: 'desktop' })
@@ -536,7 +540,7 @@ test('Open an alert group: its newest threads in one window, a search link in Gm
   const s = kitView(o, 'c-owner').state
   assert.equal(s.key, o.spec.notes.key)
   assert.match(s.html, /2 threads of this alert/)
-  o.click('browser', OWNER)
+  o.click('open-gmail', OWNER)
   await until(() => ctx.external.length === 1)
   assert.match(ctx.external[0], /#search\/from%3Aalerts%40example\.com%20subject%3A%22HighCPU%22$/)
   await h.stop()

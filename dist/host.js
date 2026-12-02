@@ -75,8 +75,8 @@ const OVERLAY_SETTLE_MS = 500
 // The pictures of one mail window: at most this many (with MAX_TOTAL_CHARS of data URLs in all), so the
 // window's state stays a few chunks under the kit's cap and a page holds a mail's worth of pictures.
 const MAX_ASSETS = 30
-// How long the linked-issue chip waits for the Jira plugin's openIssue (a host-local call that resolves once
-// the issue's window is up).
+// How long a Jira mail's open waits for the Jira plugin's openIssue (a host-local call that resolves once the
+// issue's window is up); past it the mail window opens instead (a late issue window is accepted).
 const OPEN_ISSUE_WAIT_MS = 5000
 // ctx.appStorage key of the always-show senders (app-wide: the settings page edits it in any window).
 const SENDERS_KEY = 'imageSenders'
@@ -266,14 +266,14 @@ function start(ctx, io = {}) {
   /** A promise that rejects after `ms` (another plugin's service calls have no timeout of their own). */
   function within(p, ms, what) {
     let timer
-    return Promise.race([p, new Promise((_, rej) => (timer = setTimeout(() => rej(new Error(`${what} did not answer in time`)), ms)))]).finally(() => clearTimeout(timer))
+    return Promise.race([p, new Promise((_, rej) => (timer = setTimeout(() => rej(Object.assign(new Error(`${what} did not answer in time`), { timeout: true })), ms)))]).finally(() => clearTimeout(timer))
   }
 
   /**
    * The Jira issue a thread opened in full is about, when it is Jira mail: `{ key, url }` (the issue's page on
-   * the service's site). Only the key leaves this plugin (the window's announce, the linked-issue chip): Gmail
-   * never draws the issue itself (D13); the Jira plugin draws its own part beside the mail. Null for any other
-   * mail, an alert group, or without Jira.
+   * the service's site), for a mail window whose row named no key (it was in a body): the window then offers
+   * "Issue KEY". Only the key leaves this plugin; Gmail never draws the issue itself. Null for any other mail, an
+   * alert group, or without Jira.
    */
   async function jiraIssueOf(t) {
     if (t.alert || !jiraOn()) return null
@@ -813,51 +813,115 @@ function start(ctx, io = {}) {
     S.notice = { text: cut(oneLine(text), 600), kind }
     postState()
   }
-  // ---- the mail window (0.8.0; the overlay foundation's layout A) ----
+  // ---- the mail window (0.10.0: one column, mail first) ----
   //
   // One perView overlay per thread (`windows`, by its key: `gmail:<thread>`, `gmail:alert:<hash>`), opened before
   // the thread is read so something is on screen at once. The kit's makePage (vendor/cc-kit/host/shared-page.js)
   // greets each copy with the access the app gave it (owner, a write guest, a read guest; never the page's word),
-  // replays the mail to every copy, keeps the owner's last side tab, and opens only links that are in the mail.
-  // The page (panels/thread.js) draws the mail with the kit's renderer (Reader) or as its sender made it in the
-  // kit's sandboxed frame (Original), the notes (`notes: { key }`: core keeps them, in every view, over Esc) and
-  // the side tabs Details · Ask (core's chat). Discuss with Claude is core's toolbar (onDiscuss).
+  // replays the mail to every copy, keeps the owner's last drawer tab, and opens only links that are in the mail.
+  // The page (panels/thread.js) draws the mail in one column with the kit's renderer (Simple text) or as its
+  // sender made it in the kit's sandboxed frame (As the sender designed it), and the kit's drawer (Ask, Notes:
+  // core keeps the notes, in every view, over Esc). Core draws the header: Discuss with Claude (onDiscuss), our
+  // buttons (Ask with the note count, which opens the drawer; ↗ Open in Gmail; ⋯, which opens the page's menu;
+  // "Issue KEY" on a Jira mail) and the item buttons (✓ Mark read, ◉ Mark unread: overlayButtons).
   //
-  // What a click may do is decided here by the copy's `from.access` (the app's word), never by what the page drew
-  // (S10): Show images (this mail) for the owner and write guests; Always show from the sender and the remembered
-  // Original | Reader switch for the owner only. A missing or malformed `from` refuses (makePage drops a message
-  // without one before it reaches onWindowMessage; the checks below refuse it again).
+  // What a click may do is decided here by the copy's `from.access` (the app's word), never by what the page drew:
+  // Show images (this mail) for the owner and write guests; Always show from the sender and the remembered view
+  // for the owner only. A missing or malformed `from` refuses (makePage drops a message without one before it
+  // reaches onWindowMessage; the checks below refuse it again).
   //
-  // Jira mail (D13): the window announces the issue key (`handle.announce`, refs only, never the mail), and the
-  // Jira plugin may draw its own part beside the mail; Gmail never draws the issue and never widens the window's
-  // sources. An app without parts gets a "Linked issue KEY" chip instead: the owner's click opens the issue (the
-  // jira service's openIssue, else its page in the browser of the clicking view).
+  // Jira mail: opened from a row, a mail from Jira (decided from the row alone: J.mailIssue) opens as the Jira
+  // plugin's issue window instead of this one, through `jira.openIssue(key, { from })` with one line on what the
+  // mail was about, when that Jira takes `from` (its `site()` says `openFrom`). An older Jira, a refusal or no
+  // answer in time opens this window instead. The ids handed to Jira this run (`handed`) are the only Jira windows
+  // that get our item buttons, "The mail" among them (it swaps back to this window); this window of a Jira mail has
+  // "Issue KEY" (it swaps to the issue). Gmail never draws the issue and never widens a window's sources.
 
   const windows = new Map() // window key -> the open window (win)
+  // Thread id -> { keep, key, why, at } of each mail handed to the Jira plugin's openIssue this run, newest last:
+  // `keep` is Inbox's "Close the item after Mark read or Done" off, which Jira's window type does not carry.
+  const handed = new Map()
+  const HANDED_MAX = 500
 
   /** Owner or write guest, from the app's `from` only. A missing or malformed `from` refuses: no owner default. */
   const writer = (from) => Boolean(from) && typeof from === 'object' && (from.access === 'owner' || from.access === 'write')
   const isOwner = (from) => Boolean(from) && typeof from === 'object' && from.access === 'owner'
-  /** Whether this app has parts (D13): the window can announce and another plugin can draw beside it. */
-  const partsOn = (handle) => typeof handle.announce === 'function' && Boolean(ctx.overlay) && typeof ctx.overlay.part === 'function'
+
+  const openIssueWait = () => (io.openIssueWaitMs === undefined ? OPEN_ISSUE_WAIT_MS : io.openIssueWaitMs)
+
+  /** Remember a mail handed to openIssue (the newest last; the oldest forgotten past HANDED_MAX). */
+  function hand(tid, entry) {
+    handed.delete(tid)
+    handed.set(tid, entry)
+    while (handed.size > HANDED_MAX) handed.delete(handed.keys().next().value)
+  }
 
   /**
-   * Open (or focus) the window of a row: up at once, filled once the thread is read. `onStarted` (feed act) runs
-   * once the app did not refuse the window. Resolves after the read (a failed read is the window's error page with
-   * Try again, and the panel's notice); throws when the app refused the window or the mail cannot be opened at all.
-   * With markReadOnOpen on (off by default) the thread (an alert row: the threads it shows) is marked read once
-   * an owner's copy has the mail (seenOnOpen), as Gmail does; never for a mail nobody saw.
+   * Open a row: a Jira mail as its issue (openAsIssue), else (or `o.forceMail`, "The mail") its window, up at once and
+   * filled once the thread is read. `onStarted` (feed act) runs once something is on screen. Resolves after the read
+   * (a failed read is the window's error page with Try again, and the panel's notice); throws when the app refused
+   * the window or the mail cannot be opened at all. With markReadOnOpen on (off by default) the thread (an alert
+   * row: the threads it shows) is marked read once an owner's copy has the mail (seenOnOpen), or once the Jira
+   * window of a Jira mail is up, as Gmail does; never for a mail nobody saw.
    */
   // `keep` (Inbox's "Close the item after Mark read or Done" off, feedAct) goes into the window's type data, where the
-  // toolbar's Mark read reads it (overlayButtons). A window open already keeps the type it started with.
-  async function openThread(id, onStarted, keep = false) {
-    const win = await showWindow(id, keep)
+  // toolbar's Mark read reads it (overlayButtons); for a Jira window, into `handed`. A window open already keeps the
+  // type it started with.
+  async function openThread(id, onStarted, keep = false, o = {}) {
+    let issueKey = typeof o.issueKey === 'string' ? o.issueKey : null
+    if (!o.forceMail) {
+      const asIssue = await openAsIssue(id, keep)
+      if (asIssue && asIssue.opened) {
+        if (onStarted) onStarted()
+        return
+      }
+      if (asIssue) issueKey = asIssue.key
+    }
+    const win = await showWindow(id, keep, { issueKey })
     if (onStarted) onStarted()
     if (win.loaded) return win.loaded
   }
 
+  /**
+   * A Jira mail's row opened as the issue (see above): `{ opened: true }` once the Jira plugin's window is up,
+   * `{ opened: false, key }` when Jira did not take it (the mail window opens, with "Issue KEY"), null when the row
+   * is no Jira mail or this Jira cannot open one with `from`. Never throws.
+   */
+  async function openAsIssue(id, keep) {
+    const which = rowId(id)
+    if (!which || !which.thread || !jiraOn()) return null
+    await ready
+    const row = signedIn() ? rowOf(id) : null
+    const j = row ? await jiraSite.get(JIRA_SITE_WAIT_MS) : null
+    if (!j || j.openFrom !== true) return null
+    const m = J.mailIssue(row, j)
+    if (!m) return null
+    const tid = which.thread
+    hand(tid, { keep: keep === true, key: m.key, why: m.why, at: m.at })
+    try {
+      await within(jira.openIssue(m.key, { from: { source: ctx.pluginId, id: tid, why: m.why, at: m.at } }), openIssueWait(), 'the Jira plugin')
+    } catch (e) {
+      ctx.log.info(`jira: openIssue ${m.key} for ${tid}: ${e && e.message ? e.message : e}; the mail window instead`)
+      // A refusal opened nothing: the id is forgotten. Past the wait the issue's window may still come (accepted),
+      // so its buttons keep working.
+      if (!(e && e.timeout)) handed.delete(tid)
+      return { opened: false, key: m.key }
+    }
+    issueOpened(tid, row)
+    return { opened: true }
+  }
+
+  /** markReadOnOpen (off by default) for a Jira mail opened as its issue: marked read once Jira's window is up. */
+  function issueOpened(tid, row) {
+    if (!cfg().markReadOnOpen || !canWrite() || !row.unread) return
+    void writeReadState([tid], false).then((r) => {
+      if (r.failed && r.failed.length && !r.scope && !S.stopped) setNotice(`Opened, but it could not be marked read in Gmail: ${r.failed[0].message}`, 'error')
+      else if (!r.error && !r.scope && !(r.failed && r.failed.length)) readChanged([tid], false)
+    })
+  }
+
   /** The window of a row on screen (focused when it was open already), its read started; throws on a refusal. */
-  async function showWindow(id, keep = false) {
+  async function showWindow(id, keep = false, o = {}) {
     await ready
     if (!signedIn()) throw new Error(auth ? auth.status().signedOutReason || 'Not signed in to Google.' : tooOld)
     const v = viewKeyOf(id)
@@ -869,7 +933,7 @@ function start(ctx, io = {}) {
       } catch {}
       return open
     }
-    const win = startWindow(id, v, keep)
+    const win = startWindow(id, v, keep, o)
     // The read starts now, beside the wait for main's refusal (reading a thread with its pictures takes seconds).
     // Its failure is handled at once (the window shows it; a rejection left for later is an unhandled one).
     const loaded = loadWindow(win).catch((e) => {
@@ -887,9 +951,34 @@ function start(ctx, io = {}) {
     return win
   }
 
+  /**
+   * The mail window's own header buttons: "Issue KEY" after the title (a Jira mail), Ask (its label counts the
+   * notes), then ↗ and ⋯ as icons at the right (core places the item buttons ✓ / ◉ before them). An older app
+   * ignores `slot` and shows the labels in its own order.
+   */
+  function windowButtons(w) {
+    const n = w.noteCount || 0
+    return [
+      ...(w.issueKey ? [{ id: 'issue', label: cut(`Issue ${w.issueKey}`, 40), slot: 'start' }] : []),
+      { id: 'ask', label: n > 0 ? `Ask · ${n} note${n === 1 ? '' : 's'}` : 'Ask' },
+      { id: 'open-gmail', label: 'Open in Gmail', icon: 'open-external', slot: 'icon' },
+      { id: 'more', label: 'More: view and pictures', icon: 'icons/more.svg', slot: 'icon' },
+    ]
+  }
+
+  function setWindowButtons(win) {
+    if (win.ended || typeof win.handle.setButtons !== 'function') return
+    try {
+      win.handle.setButtons(windowButtons(win))
+    } catch (e) {
+      ctx.log.info(`buttons ${win.key}: ${e && e.message ? e.message : e}`)
+    }
+  }
+
   /** The overlay and its page helper; throws when the app refused `start` itself or is too old for copies. */
-  function startWindow(id, v, keep = false) {
+  function startWindow(id, v, keep = false, o = {}) {
     const type = overlayType(id, keep)
+    const issueKey = typeof o.issueKey === 'string' && o.issueKey ? o.issueKey : null
     let handle
     try {
       handle = ctx.overlay.start({
@@ -901,46 +990,98 @@ function start(ctx, io = {}) {
         ...(type ? { type } : {}),
         // Core's notes and Ask (app 0.28.0); an older app ignores the key and the page goes without them.
         notes: { key: v.key },
-        buttons: [{ id: 'browser', label: 'Open in Gmail ↗' }],
+        buttons: windowButtons({ issueKey, noteCount: 0 }),
       })
     } catch (e) {
       throw new Error(`Cannot open the mail: ${e && e.message ? e.message : e}`)
     }
     // An app before overlays in every view (no onConnect) names no copy and no access: the kit's holder mode (kit
-    // 0.1.1), one page with read access (fail closed: no Show images, no chip action, no Try again, never marked
-    // read on open), while the mail, its links and Discuss with Claude still work.
+    // 0.1.1), one page with read access (fail closed: no Show images, no Try again, never marked read on open),
+    // while the mail, its links and Discuss with Claude still work.
     const page = makePage(handle, {
       ctx,
       project: (state, from) => projectFor(state, from),
-      // Ask first (D7), then the owner's last used; a read guest starts on Details.
-      tabs: { ids: ['details', 'ask'], first: 'ask' },
+      // The drawer's tabs: Ask first, then the owner's last used; a read guest has Notes only.
+      tabs: { ids: ['ask', 'notes'], first: 'ask' },
       guestError: 'This mail could not be loaded.',
     })
-    const win = { id, key: v.key, handle, page, ended: false, t: null, text: '', sender: '', loadSeq: 0, seen: false, loaded: null, state: null, remote: null, issue: null, parts: partsOn(handle) }
+    const win = { id, key: v.key, keep, handle, page, ended: false, t: null, text: '', sender: '', loadSeq: 0, seen: false, loaded: null, state: null, remote: null, issue: null, issueKey, noteCount: 0, noteSeq: 0, notesOff: null }
     windows.set(v.key, win)
     const end = () => endWindow(win)
     handle.result.then(end, end)
     page.onMessage((m, from) => onWindowMessage(win, m, from))
     if (typeof handle.onConnect === 'function') handle.onConnect((from) => onCopy(win, from))
     if (typeof handle.onButton === 'function') {
-      handle.onButton('browser', (from) => {
+      handle.onButton('open-gmail', (from) => {
         const url = threadLink(id)
         if (url) void openFor(url, from)
       })
+      handle.onButton('ask', (from) => openDrawer(win, from))
+      handle.onButton('more', (from) => toView(win, from, { type: 'menu' }))
+      handle.onButton('issue', (from) => void swapToIssue(win, from).catch((e) => ctx.log.warn(`issue ${win.key}: ${e && e.message ? e.message : e}`)))
     }
-    // Discuss with Claude (core's toolbar): the mail as text once it is read, else what the feed knows of it.
+    // Discuss with Claude (core's header): the mail as text once it is read, else what the feed knows of it.
     if (typeof handle.onDiscuss === 'function') {
       handle.onDiscuss(() => (win.t ? { text: discussPrompt(win.t.title, win.t.sender, win.text) } : type ? overlayDiscuss(type.data.id) : null))
     }
     // Core's Ask (app 0.28.0): the mail as text for the chat; core already refuses a read guest, and so do we.
     if (typeof handle.onAsk === 'function') handle.onAsk((from) => (writer(from) && win.t ? { text: win.text } : null))
+    watchNotes(win)
     return win
+  }
+
+  /**
+   * The Ask button: the drawer of the clicking view, toggled, on its last tab (the kit's `page.drawer`); a read guest
+   * has no Ask, so its drawer opens on Notes (read only).
+   */
+  function openDrawer(win, from) {
+    if (win.ended || typeof win.page.drawer !== 'function') return
+    win.page.drawer(from, writer(from) ? { toggle: true } : { toggle: true, tab: 'notes' })
+  }
+
+  /** A message to the copies of the view that clicked (⋯ opens that view's menu, never another screen's). */
+  function toView(win, from, message) {
+    if (win.ended || !from || typeof from !== 'object' || typeof from.view !== 'string') return
+    for (const c of win.page.copies()) if (c.from && c.from.view === from.view) win.page.post(c.copy, message)
+  }
+
+  /** The Ask button's count ("Ask · 2 notes"): the window's notes, listed again after every change. */
+  function watchNotes(win) {
+    if (typeof ctx.notes !== 'function') return
+    let notes
+    try {
+      notes = ctx.notes(win.key)
+    } catch (e) {
+      return void ctx.log.info(`notes ${win.key}: ${e && e.message ? e.message : e}`)
+    }
+    if (!notes || typeof notes.list !== 'function') return
+    const count = async () => {
+      const seq = ++win.noteSeq
+      let n
+      try {
+        const s = await notes.list()
+        n = s && Array.isArray(s.notes) ? s.notes.length : 0
+      } catch {
+        return
+      }
+      // Two changes close together: only the newest listing counts.
+      if (win.ended || seq !== win.noteSeq || n === win.noteCount) return
+      win.noteCount = n
+      setWindowButtons(win)
+    }
+    if (typeof notes.onChange === 'function') win.notesOff = notes.onChange(() => void count())
+    void count()
   }
 
   function endWindow(win) {
     if (win.ended) return
     win.ended = true
     if (windows.get(win.key) === win) windows.delete(win.key)
+    if (win.notesOff) {
+      try {
+        win.notesOff()
+      } catch {}
+    }
     win.page.dispose()
   }
 
@@ -965,7 +1106,8 @@ function start(ctx, io = {}) {
       throw e
     }
     if (!current()) return
-    const issue = await jiraIssueOf(t).catch((e) => {
+    // A Jira mail whose key the row named has "Issue KEY" from the start; one named only in a body gets it now.
+    const issue = win.issueKey ? null : await jiraIssueOf(t).catch((e) => {
       ctx.log.warn(`jira: ${e && e.message ? e.message : e}`)
       return null
     })
@@ -978,6 +1120,10 @@ function start(ctx, io = {}) {
     win.sender = sender
     win.remote = v.remote.rest.length ? { ...v.remote, loading: null } : null
     win.issue = issue
+    if (issue && !win.issueKey) {
+      win.issueKey = issue.key
+      setWindowButtons(win)
+    }
     win.state = {
       key: win.key,
       title: t.title,
@@ -991,36 +1137,35 @@ function start(ctx, io = {}) {
       images: win.remote ? { address: v.remote.address } : null,
       imagesStatus: '',
       barHidden: false,
-      chip: issue && !win.parts ? { key: issue.key } : null,
+      // The sender line's Unread chip; ✓ / ◉ on an open window change it (readChanged).
+      unread: t.unreadThreads.length > 0,
     }
     // The links a click may open are the mail's and the details column's (makePage checks every click against this).
     win.page.set(win.state, { document: `${v.html}\n${v.aside}` })
-    if (issue && win.parts) announce(win, [issue.key])
     if (win.page.copies().some((c) => isOwner(c.from))) seenOnOpen(win)
   }
 
   /**
-   * What one copy gets: the mail, with the image buttons and the chip's action only where its access allows them
-   * (S10). The host checks each click again by the same `from`; this only keeps a guest's page from drawing them.
+   * What one copy gets: the mail, with the image buttons and the remembered view only where its access allows them.
+   * The host checks each click again by the same `from`; this only keeps a guest's page from drawing them.
    */
   function projectFor(state, from) {
     if (!state || typeof state !== 'object') return state
     const images = state.images ? { show: writer(from), always: isOwner(from) && state.images.address ? state.images.address : '' } : null
-    const chip = state.chip ? { key: state.chip.key, canOpen: isOwner(from) } : null
-    return { ...state, images, chip, keepView: isOwner(from) }
+    return { ...state, images, keepView: isOwner(from) }
   }
 
   /**
-   * Tell the window's listeners which issues this mail is about (D13): `kind: 'mail'` and the issue keys only,
-   * never the mail's text (every listener of the window hears it). At most 20 refs of at most 200 characters.
+   * The read state of threads changed (✓ / ◉, the panel, `ccc gmail`): an open window of one of them redraws its
+   * Unread chip in every copy (and a copy connecting later gets it with the state).
    */
-  function announce(win, keys) {
-    const refs = keys.filter((k) => typeof k === 'string' && k.length > 0 && k.length <= 200).slice(0, 20)
-    if (!refs.length) return
-    try {
-      win.handle.announce({ kind: 'mail', refs })
-    } catch (e) {
-      ctx.log.info(`announce ${win.key}: ${e && e.message ? e.message : e}`)
+  function readChanged(threadIds, unread) {
+    const ids = new Set(threadIds)
+    for (const win of windows.values()) {
+      const which = rowId(win.id)
+      if (win.ended || !which || !which.thread || !ids.has(which.thread)) continue
+      if (win.state) win.state.unread = unread
+      win.page.each({ type: 'read', unread })
     }
   }
 
@@ -1052,8 +1197,6 @@ function start(ctx, io = {}) {
         return void showImages(win, from, true).catch(log('always show'))
       case 'view':
         return void keepView(win, m.view, from).catch(log('view'))
-      case 'openIssue':
-        return void openLinkedIssue(win, m.key, from).catch(log('open issue'))
     }
   }
 
@@ -1127,24 +1270,37 @@ function start(ctx, io = {}) {
   }
 
   /**
-   * The "Linked issue KEY" chip of an app without parts: the owner's click only (it opens a window or a browser tab
-   * on the owner's screen), for the key this window found, never one the page names. The Jira plugin's openIssue
-   * (its own window; an optional method of the jira service, still major 1) when it has one; else, or with no Jira in the project, the issue's page in the browser of
-   * the clicking view.
+   * "Issue KEY" on the mail window of a Jira mail (owner and write guests): the issue's window opens first, then
+   * this one closes; a refused open keeps it (and says why in the panel). With a Jira that takes `from`, the
+   * issue's window carries what the mail was about, as an open from the row does. A Jira without openIssue: the
+   * issue's page in the clicking view's browser, and this window stays.
    */
-  async function openLinkedIssue(win, key, from) {
-    if (!isOwner(from) || !win.issue || key !== win.issue.key) return
-    if (jiraOn()) {
-      try {
-        await within(jira.openIssue(key), OPEN_ISSUE_WAIT_MS, 'the Jira plugin')
-        return
-      } catch (e) {
-        const msg = e && e.message ? e.message : String(e)
-        // A Jira plugin before 0.9.0 has no openIssue (optional; the service stays major 1): its page in the browser instead.
-        if (!/has no method "openIssue"/.test(msg)) return setNotice(`Could not open ${key}: ${msg}`, 'error')
-      }
+  async function swapToIssue(win, from) {
+    if (!writer(from) || !win.issueKey || win.ended || !jiraOn()) return
+    const key = win.issueKey
+    const which = rowId(win.id)
+    const tid = which && which.thread ? which.thread : null
+    const j = await jiraSite.get(JIRA_SITE_WAIT_MS)
+    let opts = null
+    if (j && j.openFrom === true && tid) {
+      const had = handed.get(tid)
+      const about = had && had.key === key ? had : win.t ? J.mailFrom(win.t.messages.map(compactMessage), j, win.t.title, key) : { why: `Mail about ${key}`, at: 0 }
+      hand(tid, { keep: win.keep === true, key, why: about.why, at: about.at })
+      opts = { from: { source: ctx.pluginId, id: tid, why: about.why, at: about.at } }
     }
-    await openFor(win.issue.url, from)
+    try {
+      await within(opts ? jira.openIssue(key, opts) : jira.openIssue(key), openIssueWait(), 'the Jira plugin')
+    } catch (e) {
+      const msg = e && e.message ? e.message : String(e)
+      // A Jira plugin before 0.9.0 has no openIssue (optional; the service stays major 1): its page in the browser instead.
+      if (/has no method "openIssue"/.test(msg)) {
+        const url = j ? `${j.site}/browse/${key}` : win.issue && win.issue.url
+        if (url) await openFor(url, from)
+        return
+      }
+      return setNotice(`Could not open ${key}: ${msg}`, 'error')
+    }
+    if (!win.ended) win.handle.close()
   }
 
   /** An http(s) address in the browser of the clicking view (the app's link ask there). */
@@ -1172,38 +1328,61 @@ function start(ctx, io = {}) {
   }
 
   /**
-   * The feed item an `inbox-item` overlay of ours names, or null (the data came from the opener: check it).
-   * Only a thread still in the feed counts: one that left it (out of every lane, e.g. read and older than readDays) is no
-   * item Inbox shows, so its overlay gets no buttons, as `act` refuses it.
+   * The feed item an `inbox-item` overlay names, when we may add our buttons there: `{ item, viaJira }`, or null (the
+   * data came from the opener: check it). Ours: the mail window (the opener is us). The Jira plugin's issue window of
+   * a mail we handed it this run: the opener is the project's picked `jira` provider and the id one in `handed`
+   * (`viaJira` is that entry), never on the overlay's data alone. Only a thread still in the feed counts: one that
+   * left it (out of every lane, e.g. read and older than readDays) is no item Inbox shows, so its overlay gets no
+   * buttons, as `act` refuses it.
    */
   function ownItem(info) {
-    if (!info || !trustedOpener(info.opener)) return null
+    if (!info || typeof info !== 'object') return null
     const d = info.type && info.type.data
     if (!d || typeof d !== 'object' || d.source !== ctx.pluginId || typeof d.id !== 'string') return null
-    return feedItemOf(d.id)
+    let viaJira = null
+    if (!trustedOpener(info.opener)) {
+      viaJira = jiraOpener(info.opener) ? handed.get(d.id) || null : null
+      if (!viaJira) return null
+    }
+    const item = feedItemOf(d.id)
+    return item ? { item, viaJira } : null
   }
 
   /**
-   * Whether an overlay's opener may get our item buttons: only we (the mail window; 0.8.0 hands no item to
-   * a reviewer any more). `opener` is the app's record of who opened it (OverlayInfo), unlike `data`:
-   * another plugin opening an overlay that names one of our threads gets none of our item buttons.
+   * Whether an overlay's opener may get our item buttons as the mail window: only we. `opener` is the app's record
+   * of who opened it (OverlayInfo), unlike `data`: another plugin opening an overlay that names one of our threads
+   * gets none of our item buttons (the Jira plugin's windows of the mails we handed it: jiraOpener).
    */
   function trustedOpener(opener) {
     return opener === ctx.pluginId
   }
 
+  /** Whether `opener` is the project's picked `jira` provider now (asked fresh; an older app has no `provider`). */
+  function jiraOpener(opener) {
+    if (typeof opener !== 'string' || opener === ctx.pluginId || !ctx.services || typeof ctx.services.provider !== 'function') return false
+    try {
+      return ctx.services.provider('jira') === opener
+    } catch {
+      return false
+    }
+  }
+
+  // The item buttons as icons at the right of the header (core names `check`; the plugin ships its own svg).
+  const ITEM_ICONS = { markRead: 'check', markUnread: 'icons/mark-unread.svg' }
+
   /**
    * The item's actions but open, with `run` = the same code as the feed's `act`; labels follow the item's state.
    * A refused act (a Gmail error) goes to the panel's notice and is thrown: the app only logs a run
    * that throws, and an answer it does not read would make a failed Mark read silent.
-   * Mark read closes the overlay once it worked, unless the overlay's data says `closeOnAction: false`
-   * (overlayType: the window's type data, set at start; ownItem checked the opener is us). Mark
-   * unread never closes: it is a "look again later" action. Gmail has no Done.
+   * Mark read closes the overlay once it worked, unless Inbox asked to keep it (the mail window's type data
+   * `closeOnAction: false`, set at start; for a Jira window, `keep` in `handed`). Mark unread never closes: it is a
+   * "look again later" action. Gmail has no Done. On a Jira window, "The mail" (after the title) swaps to the mail.
    */
   function overlayButtons(info) {
-    const item = ownItem(info)
-    if (!item) return []
-    const close = info.type.data.closeOnAction !== false
+    const own = ownItem(info)
+    if (!own) return []
+    const { item, viaJira } = own
+    const close = viaJira ? viaJira.keep !== true : info.type.data.closeOnAction !== false
     const run = async (action) => {
       const r = await feedAct(item.id, action)
       if (r && r.ok === false) {
@@ -1212,7 +1391,19 @@ function start(ctx, io = {}) {
       }
       return close && CLOSING_ACTIONS.has(action) ? { close: true } : undefined
     }
-    return item.actions.filter((a) => a.id !== 'open').map((a) => ({ id: a.id, label: a.label, run: () => run(a.id) }))
+    const out = item.actions.filter((a) => a.id !== 'open').map((a) => ({ id: a.id, label: a.label, ...(ITEM_ICONS[a.id] ? { icon: ITEM_ICONS[a.id], slot: 'icon' } : {}), run: () => run(a.id) }))
+    if (viaJira) out.unshift({ id: 'mail', label: 'The mail', slot: 'start', run: (_overlay, from) => showMail(item.id, viaJira, from) })
+    return out
+  }
+
+  /**
+   * "The mail" on the Jira window of a mail we handed it (owner and write guests): the mail window opens first
+   * (never through openIssue again), then Jira's closes; a refused open throws and keeps it.
+   */
+  async function showMail(id, entry, from) {
+    if (!writer(from)) return undefined
+    await showWindow(rowIdOfItem(id), entry.keep === true, { issueKey: entry.key })
+    return { close: true }
   }
 
   /** What Discuss with Claude sends for a thread overlay: subject, sender and snippet, capped. */
@@ -1446,6 +1637,7 @@ function start(ctx, io = {}) {
       const n = threadIds.length
       return { error: `${n > 1 ? `${r.failed.length} of ${n} threads of ${what}` : what} could not be marked ${state} in Gmail: ${r.failed[0].message}. ${n > 1 ? 'Those are' : 'It is'} back where ${n > 1 ? 'they were' : 'it was'}.` }
     }
+    readChanged(threadIds, unread)
     return { ok: true, message: `Marked ${what}${threadIds.length > 1 ? ` (${threadIds.length} threads)` : ''} ${state} in Gmail.` }
   }
 
@@ -1954,13 +2146,13 @@ function start(ctx, io = {}) {
       backoffMinutes: S.backoffMinutes,
       counts: S.cache && S.cache.lists && signedIn() ? S.view.lanes.map((l) => ({ id: l.id, title: l.title, total: l.rows.length, unread: l.rows.filter((r) => r.unread).length })) : null,
       triage: triageOn() ? (S.triageError ? `error: ${S.triageError}` : 'on (bronos.jev-triage)') : 'off: install and enable Jev triage (bronos.jev-triage) to sort the lanes',
-      window: typeof ctx.notes === 'function' ? 'the mail window: Reader | Original, notes, Ask and Discuss in every view' : 'the mail window, without notes and Ask (they need cc-cockpit 0.28.0)',
+      window: typeof ctx.notes === 'function' ? 'the mail window: Simple text or as the sender designed it, notes, Ask and Discuss in every view' : 'the mail window, without notes and Ask (they need cc-cockpit 0.28.0)',
       write: a.signedIn
         ? a.needsWriteScope
           ? 'off: this sign-in only reads (from before version 0.3.0, or the Gmail box was unticked). Sign in again to allow marking mail read: ccc gmail login'
           : `mark read / unread on; opening a thread from the panel ${cfg().markReadOnOpen ? 'marks it read' : 'leaves it unread (markReadOnOpen off)'}`
         : null,
-      jira: jiraOn() ? 'on (bronos.jira): Jira mail gets hints, and its window names the issue (the Jira plugin shows it beside the mail; a Linked issue chip on an app without parts)' : 'off: enable the Jira plugin (bronos.jira) in this project for Jira mail hints and the issue beside the mail',
+      jira: jiraOn() ? 'on (bronos.jira): Jira mail gets hints and opens as its issue in the Jira plugin (The mail swaps back)' : 'off: enable the Jira plugin (bronos.jira) in this project for Jira mail hints and to open Jira mail as its issue',
       error: S.error,
       laneErrors: S.laneErrors,
       threadErrors: S.stats ? S.stats.threadErrors : [],

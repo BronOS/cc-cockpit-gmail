@@ -422,7 +422,32 @@ function fakeCtx(opts = {}) {
   if (opts.buttons) ctx.overlay.buttons = (name, provider) => (ctx.buttonProviders.push({ name, provider }), () => {})
   // App 0.28.0 (the overlay foundation): notes, Ask, announcements and parts. `opts.oldApp` (0.27.0) has none.
   if (!opts.oldApp) {
-    ctx.notes = () => ({})
+    // Core's notes per key (ctx.notes): list, add, remove, onChange (`ctx.noteStore` holds them by key).
+    ctx.noteStore = new Map()
+    ctx.notes = (key) => {
+      let n = ctx.noteStore.get(key)
+      if (!n) ctx.noteStore.set(key, (n = { global: '', notes: [], listeners: [] }))
+      const changed = () => n.listeners.slice().forEach((fn) => fn())
+      return {
+        async list() {
+          return structuredClone({ global: n.global, notes: n.notes })
+        },
+        async add(note) {
+          const x = { id: `n${n.notes.length + 1}`, quote: note.quote, text: note.text }
+          n.notes.push(x)
+          changed()
+          return structuredClone(x)
+        },
+        async remove(id) {
+          n.notes = n.notes.filter((x) => x.id !== id)
+          changed()
+        },
+        onChange(fn) {
+          n.listeners.push(fn)
+          return () => (n.listeners = n.listeners.filter((f) => f !== fn))
+        },
+      }
+    }
     ctx.overlay.onAnnounce = (kind, fn) => (ctx.announceListeners.push({ kind, fn }), () => {})
     ctx.overlay.part = (overlayId, spec) => fakeOverlay(ctx, opts, { ...spec, partOf: overlayId }, ctx.parts)
   }
@@ -573,7 +598,7 @@ function fakeJiraService(opts = {}) {
     issues: opts.issues || {},
     async site() {
       j.calls.push(['site'])
-      return opts.site || { ready: true, site: JIRA_SITE, senders: ['jira@acme.atlassian.net'], account: { accountId: 'acc-1', displayName: 'Oleg Example' } }
+      return opts.site || { ready: true, site: JIRA_SITE, senders: ['jira@acme.atlassian.net'], account: { accountId: 'acc-1', displayName: 'Oleg Example' }, ...(opts.openFrom ? { openFrom: true } : {}) }
     },
     async issue(key, o) {
       j.calls.push(['issue', key, o])
@@ -588,10 +613,12 @@ function fakeJiraService(opts = {}) {
     },
   }
   if (!opts.noOpenIssue) {
+    // `opts.openFrom`: a Jira that takes `from` (its site() says so, its answer too); `opts.openIssueDelay`: answers late.
     j.openIssue = async (key, o) => {
       j.calls.push(['openIssue', key, o])
+      if (opts.openIssueDelay) await sleep(opts.openIssueDelay)
       if (opts.openIssueError) throw new Error(opts.openIssueError)
-      return { opened: true }
+      return { opened: true, ...(opts.openFrom && o && o.from ? { from: true } : {}) }
     }
   }
   return j

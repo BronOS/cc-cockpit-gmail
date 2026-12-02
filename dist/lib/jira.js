@@ -2,8 +2,9 @@
 // Mail from Jira (design "Jira mail", 0.2.0): with the bronos.jira plugin enabled in the project,
 // its `jira` service says which addresses Jira's notification mails come from and what an issue's
 // status is now. Without it nothing here runs and the plugin works as 0.1.0 did. The pure parts: which
-// mail is Jira's and about which issue (the mail window announces that key, 0.8.0: the Jira plugin draws
-// the issue itself, D13), the triage hints and the lookup cache.
+// mail is Jira's and about which issue (opened from a row, a Jira mail is the Jira plugin's issue window with
+// a line on what the mail was about: mailIssue; a mail window that found the key in a body offers "Issue KEY"),
+// the triage hints and the lookup cache.
 //
 // - From Jira: a message whose sender is one of the service's senders (`jira@<site host>` unless
 //   the Jira plugin's setting says otherwise). Its issue: the first issue key in the subject, else
@@ -66,7 +67,9 @@ function jiraContext(s) {
   if (!s || typeof s !== 'object' || !s.ready || typeof s.site !== 'string' || !/^https:\/\/[^/\s]+$/.test(s.site)) return null
   const senders = (Array.isArray(s.senders) ? s.senders : []).filter((x) => typeof x === 'string' && x.length <= 254 && x.includes('@')).map((x) => x.toLowerCase()).slice(0, 10)
   if (!senders.length) return null
-  return { site: s.site, senders }
+  // `openFrom`: this Jira's openIssue takes `from` (a window opened for a mail, with its banner). An older Jira
+  // has openIssue and ignores `from`, so Gmail opens Jira's window for a mail only when the answer says so.
+  return { site: s.site, senders, ...(s.openFrom === true ? { openFrom: true } : {}) }
 }
 
 /**
@@ -226,6 +229,71 @@ function createSiteCache(o) {
   }
 }
 
+// ---- a Jira mail opened from a row: the issue's window, with what the mail was about ----
+
+const COMMENTED = /\bcommented\b/i
+// The verb of "what the mail was about", by the snippet's wording; the first that matches wins (a mention
+// is said in a comment, so it goes before "commented").
+const WHY_VERBS = [
+  [MENTIONED, 'mentioned you'],
+  [COMMENTED, 'commented'],
+  [CREATED, 'created'],
+  [MOVED, 'moved'],
+]
+const WHY_MAX = 120 // the Jira plugin refuses a longer `why` (it cuts nothing)
+// Jira Cloud sends as "Ann Smith (Jira)"; the plain "Jira" or "Acme Jira" sender names no person.
+const JIRA_SUFFIX = /\s*\((?:jira|jira cloud|atlassian)\)\s*$/i
+const NO_PERSON = /^(?:[\w .-]*\s)?jira$/i
+
+/**
+ * One line of plain text saying what a Jira message was about ("Ann Smith commented"): the sender's name
+ * without " (Jira)" and a verb from the snippet; else the subject; else "Mail about KEY". At most 120 chars.
+ * @param {{ from?: string, snippet?: string }} m a compact message from Jira
+ * @param {string} subject the thread's subject
+ * @param {string} key the issue key
+ */
+function mailWhy(m, subject, key) {
+  const name = oneLine(String((m && m.from) || '').replace(JIRA_SUFFIX, ''))
+  const snippet = String((m && m.snippet) || '')
+  const verb = WHY_VERBS.find(([re]) => re.test(snippet))
+  let why = ''
+  if (name && !NO_PERSON.test(name) && verb) why = `${name} ${verb[1]}`
+  if (!why) why = oneLine(subject || '')
+  if (!why) why = `Mail about ${key}`
+  return cut(why, WHY_MAX)
+}
+
+/**
+ * The issue a thread row is about, decided from the row alone (before any window, read or unread, triage on
+ * or off): `{ key, why, at }` when one of its messages is from Jira and the subject (or a Jira message's
+ * subject, or its snippet's site link) names a key; else null (a key only in the body: Gmail's own window).
+ * `why` and `at` come from the newest Jira message.
+ * @param {object} row poll.buildView's thread row
+ * @param {{ site: string, senders: string[] }} j jiraContext
+ */
+function mailIssue(row, j) {
+  if (!j || !row || row.kind !== 'thread' || !row.thread) return null
+  const msgs = Array.isArray(row.thread.messages) ? row.thread.messages : []
+  const fromJira = msgs.filter((m) => isFromJira(m, j.senders)).sort((a, b) => (b.at || 0) - (a.at || 0))
+  if (!fromJira.length) return null
+  const subject = (row.facts && row.facts.subject) || ''
+  let key = keyFromSubject(subject)
+  if (!key) for (const m of fromJira) if ((key = keyFromSubject(m.subject) || keyFromLinks(m.snippet, j.site))) break
+  if (!key) return null
+  const newest = fromJira[0]
+  return { key, why: mailWhy(newest, subject, key), at: Number.isFinite(newest.at) ? newest.at : 0 }
+}
+
+/**
+ * What `mailIssue` says, for a thread read in full (the mail window's "Issue KEY" of a mail whose key was in its
+ * body): `{ why, at }` from the newest Jira message of the compact messages, for the key the window found.
+ */
+function mailFrom(facts, j, subject, key) {
+  const fromJira = (facts || []).filter((m) => isFromJira(m, j.senders)).sort((a, b) => (b.at || 0) - (a.at || 0))
+  const newest = fromJira[0] || null
+  return { why: mailWhy(newest, subject, key), at: newest && Number.isFinite(newest.at) ? newest.at : 0 }
+}
+
 // ---- the mail window ----
 
 /**
@@ -253,6 +321,10 @@ module.exports = {
   createLookups,
   createSiteCache,
   threadIssue,
+  mailIssue,
+  mailFrom,
+  mailWhy,
+  WHY_MAX,
   MOVED,
   MENTIONED,
   CREATED,

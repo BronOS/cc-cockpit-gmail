@@ -1,8 +1,9 @@
 'use strict'
 // Mail from Jira (0.2.0): which mail is Jira's and about which issue, the triage hints (moved =
-// noise, Done = fyi, a mention on my open issue = floor action), the lookup cache, and (0.8.0, D13) the
-// mail window announcing the issue key for the Jira plugin's part, or a Linked issue chip on an app
-// without parts, all through a fake bronos.jira `jira` service. Without the service the plugin behaves as 0.1.0.
+// noise, Done = fyi, a mention on my open issue = floor action), the lookup cache, and (0.10.0) a Jira mail
+// opened as the Jira plugin's issue window (with what the mail was about), the item buttons Gmail adds there
+// ("The mail" swaps back) and the mail window's "Issue KEY", all through a fake bronos.jira `jira` service.
+// Without the service the plugin behaves as 0.1.0.
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const host = require('../dist/host')
@@ -71,10 +72,10 @@ function boot(opts = {}) {
   const gmail = fakeGmail({ tokens: reg, threads, lists: { unread, alerts: [], read: [T.t3] } })
   const oauth = fakeOAuth(reg)
   const jira = opts.jira === null ? null : opts.jira || fakeJiraService({ issues: ISSUES })
-  const triage = fakeTriage()
-  const ctx = fakeCtx({ project: {}, oauth, triage, jira, oldApp: opts.oldApp })
+  const triage = opts.triage === null ? null : fakeTriage()
+  const ctx = fakeCtx({ project: opts.project || {}, oauth, triage, jira, oldApp: opts.oldApp, buttons: true })
   let clock = NOW
-  const h = host._start(ctx, { setInterval: () => 0, clearInterval: () => {}, fetch: gmail.fetch, now: () => clock, setTimeout: () => 0, clearTimeout: () => {}, cliWaitMs: 3000, imageWaitMs: 50, jiraLookupWaitMs: opts.lookupWaitMs, overlaySettleMs: 10 })
+  const h = host._start(ctx, { setInterval: () => 0, clearInterval: () => {}, fetch: gmail.fetch, now: () => clock, setTimeout: () => 0, clearTimeout: () => {}, cliWaitMs: 3000, imageWaitMs: 50, jiraLookupWaitMs: opts.lookupWaitMs, overlaySettleMs: 10, openIssueWaitMs: opts.openIssueWaitMs })
   return { gmail, ctx, h, jira, triage, tick: (ms) => (clock += ms) }
 }
 
@@ -258,38 +259,264 @@ test('a Jira that is not configured: site() not ready, so no hint and no lookup'
   await b.h.stop()
 })
 
-// ---- the mail window (0.8.0, D13): the issue key announced, never drawn here ----
+// ---- a Jira mail opened from a row: the Jira plugin's issue window, or the mail window with "Issue KEY" ----
+
+const PERSON = '18f0a1b2c3d4e5c1'
+/** A Jira mail sent as a person ("Ann Smith (Jira)"), read already. */
+function personThread() {
+  return { [PERSON]: thread(PERSON, msg(PERSON, { subject: '[Acme] (ABC-5) Login loop', snippet: 'Ann Smith commented on ABC-5 Login loop: still broken', from: 'Ann Smith (Jira) <jira@acme.atlassian.net>', at: NOW - 60000, read: true })) }
+}
+/** A Jira that takes `from` (its site() says openFrom). */
+const withFrom = (o = {}) => fakeJiraService({ issues: ISSUES, openFrom: true, ...o })
+const openIssueCalls = (b) => b.jira.calls.filter((c) => c[0] === 'openIssue')
+/** Our item buttons on an inbox-item overlay of `id` opened by `opener` (the Jira plugin by default). */
+async function itemButtons(b, id, opener = 'cockpit.jira') {
+  const p = b.ctx.buttonProviders.find((x) => x.name === 'inbox-item')
+  return p.provider({ type: { name: 'inbox-item', data: { source: 'bronos.gmail', id } }, title: 'x', opener })
+}
+const shape = (list) => list.map(({ run, ...rest }) => rest)
+const ownMessages = (o, copy, type) => kitView(o, copy).own.filter((m) => m.type === type)
 
 /** Open a row's window from the panel, connect the copies, and wait until each has the mail. */
 async function openWin(b, id, ...copies) {
   const n = b.ctx.overlays.length
   await b.ctx.sendPanel({ type: 'open', id })
   const o = b.ctx.overlays[n]
+  assert.ok(o, 'a mail window opened')
   for (const c of copies) o.connect(c)
   for (const c of copies) await until(() => kitView(o, c.copy).phase === 'ready')
   return o
 }
 
-test('announce carries only issue keys, never the body', async () => {
+test('mailWhy and mailIssue: what a Jira mail was about, decided from the row alone', () => {
+  const why = (from, snippet, subject = '[Acme] (ABC-1) Fix it') => J.mailWhy({ from, snippet }, subject, 'ABC-1')
+  assert.equal(why('Ann Smith (Jira)', 'Ann Smith commented on ABC-1'), 'Ann Smith commented')
+  assert.equal(why('Ann Smith (Jira)', 'Ann Smith mentioned you on a work item ABC-1'), 'Ann Smith mentioned you')
+  assert.equal(why('Bob Jones', 'Bob Jones created a work item ABC-1'), 'Bob Jones created')
+  assert.equal(why('Oleg Example (Jira)', 'Oleg Example moved a work item from To Do to Done'), 'Oleg Example moved')
+  // No person (a plain Jira sender) or a wording it does not know: the subject; nothing at all: the key.
+  assert.equal(why('Acme Jira', 'Ann Smith commented'), '[Acme] (ABC-1) Fix it')
+  assert.equal(why('Jira', 'Ann Smith commented'), '[Acme] (ABC-1) Fix it')
+  assert.equal(why('Ann Smith (Jira)', 'Ann Smith changed the priority'), '[Acme] (ABC-1) Fix it')
+  assert.equal(why('', '', ''), 'Mail about ABC-1')
+  // One line, at most 120 characters (the Jira plugin refuses more).
+  const long = J.mailWhy({ from: 'Jira', snippet: '' }, `Line one\n${'x'.repeat(200)}`, 'ABC-1')
+  assert.equal(long.length, J.WHY_MAX)
+  assert.equal(J.WHY_MAX, 120)
+  assert.ok(!long.includes('\n') && long.startsWith('Line one x') && long.endsWith('…'))
+
+  const j = { site: JIRA_SITE, senders: ['jira@acme.atlassian.net'] }
+  const row = (msgs, subject) => ({ kind: 'thread', facts: { subject }, thread: { messages: msgs } })
+  const jm = (o) => ({ address: 'jira@acme.atlassian.net', from: 'Ann Smith (Jira)', subject: '', snippet: '', at: 0, unread: false, ...o })
+  // Read mail counts too (the hints look at unread mail only).
+  assert.deepEqual(J.mailIssue(row([jm({ at: 5, snippet: 'Ann Smith commented' })], '[Acme] (ABC-2) Rotate keys'), j), { key: 'ABC-2', why: 'Ann Smith commented', at: 5 })
+  // The newest Jira message says why; a person's reply after it does not.
+  const mixed = [jm({ at: 1, snippet: 'Ann Smith commented' }), jm({ at: 3, from: 'Bob Jones (Jira)', snippet: 'Bob Jones mentioned you on ABC-7' }), { address: 'ann@example.com', from: 'Ann', at: 9, snippet: 'see above' }]
+  assert.deepEqual(J.mailIssue(row(mixed, 'Re: ABC-7 Fix'), j), { key: 'ABC-7', why: 'Bob Jones mentioned you', at: 3 })
+  // A key in a Jira message's subject, or in its snippet's site link.
+  assert.equal(J.mailIssue(row([jm({ subject: 'OPS-3 moved' })], 'Fwd: something'), j).key, 'OPS-3')
+  assert.equal(J.mailIssue(row([jm({ snippet: `see ${JIRA_SITE}/browse/OPS-4 now` })], 'Fwd'), j).key, 'OPS-4')
+  // No Jira message, no key (one in a body only), an alert row, no Jira: null.
+  assert.equal(J.mailIssue(row([{ address: 'ann@example.com', subject: 'ABC-1' }], 'ABC-1 talk'), j), null)
+  assert.equal(J.mailIssue(row([jm({})], 'A comment for you'), j), null)
+  assert.equal(J.mailIssue({ kind: 'alert' }, j), null)
+  assert.equal(J.mailIssue(row([jm({})], 'ABC-1'), null), null)
+  // jiraContext keeps openFrom only when it is true.
+  assert.deepEqual(J.jiraContext({ ready: true, site: JIRA_SITE, senders: ['jira@x.io'], openFrom: true }), { site: JIRA_SITE, senders: ['jira@x.io'], openFrom: true })
+  assert.deepEqual(J.jiraContext({ ready: true, site: JIRA_SITE, senders: ['jira@x.io'], openFrom: 'yes' }), { site: JIRA_SITE, senders: ['jira@x.io'] })
+})
+
+test('a Jira mail with a Jira that takes from: no Gmail window, openIssue with a valid from', async () => {
+  const b = await signedIn({ jira: withFrom(), extraThreads: personThread() })
+  await b.ctx.sendPanel({ type: 'open', id: PERSON })
+  assert.equal(b.ctx.overlays.length, 0, 'no mail window')
+  assert.deepEqual(openIssueCalls(b), [['openIssue', 'ABC-5', { from: { source: 'bronos.gmail', id: PERSON, why: 'Ann Smith commented', at: NOW - 60000 } }]])
+  // From Inbox (the feed's act): the same, and the act answers ok once Jira's window is up.
+  assert.deepEqual(await b.ctx.provided['inbox-feed'].act(ID.mention, 'open'), { ok: true })
+  assert.equal(b.ctx.overlays.length, 0)
+  const last = openIssueCalls(b).at(-1)
+  assert.equal(last[1], 'ABC-2')
+  assert.deepEqual(last[2].from, { source: 'bronos.gmail', id: ID.mention, why: '[Acme] (ABC-2) Rotate keys', at: NOW - 3600000 })
+  // Not a Jira mail: the mail window, as before.
+  await b.ctx.sendPanel({ type: 'open', id: T.t1 })
+  assert.equal(b.ctx.overlays.length, 1)
+  await b.h.stop()
+  // Triage off: the row decides all the same.
+  const c = await signedIn({ jira: withFrom(), triage: null })
+  await c.ctx.sendPanel({ type: 'open', id: ID.mention })
+  assert.equal(c.ctx.overlays.length, 0)
+  assert.equal(openIssueCalls(c).length, 1)
+  await c.h.stop()
+})
+
+test('a Jira mail opens the mail window with "Issue KEY": an older Jira, a refusal, no answer in time', async () => {
+  // A Jira whose openIssue ignores from (its site() has no openFrom): not called at open; the key comes with the read.
   const b = await signedIn()
   const o = await openWin(b, ID.mention, OWNER)
-  assert.deepEqual(o.announced, { kind: 'mail', refs: ['ABC-2'] })
-  const said = JSON.stringify(o.announced)
-  for (const word of ['mentioned you', 'Rotate keys', 'please check', 'Ann Smith', 'me@example.com']) assert.ok(!said.includes(word), word)
-  // The parts draw the issue: no chip on an app that has them.
-  assert.equal(kitView(o, 'c-owner').state.chip, null)
-  // A body link when the subject has no key.
-  const link = await openWin(b, ID.link, OWNER)
-  assert.deepEqual(link.announced, { kind: 'mail', refs: ['OPS-7'] })
-  // Other mail, or no Jira in the project: nothing announced.
-  const plain = await openWin(b, T.t1, OWNER)
-  assert.equal(plain.announced, undefined)
+  assert.deepEqual(openIssueCalls(b), [])
+  assert.deepEqual(o.buttons[0], { id: 'issue', label: 'Issue ABC-2', slot: 'start' })
   await b.h.stop()
-  const c = await signedIn({ jira: null })
-  const none = await openWin(c, ID.mention, OWNER)
-  assert.equal(none.announced, undefined)
-  assert.equal(kitView(none, 'c-owner').state.chip, null)
+  // A refusal (Jira's window limit): the mail window with the key from the start; the id is not kept.
+  const c = await signedIn({ jira: withFrom({ openIssueError: 'jira: too many windows open' }) })
+  const o2 = await openWin(c, ID.mention, OWNER)
+  assert.equal(openIssueCalls(c).length, 1)
+  assert.deepEqual(o2.spec.buttons[0], { id: 'issue', label: 'Issue ABC-2', slot: 'start' })
+  assert.deepEqual(await itemButtons(c, ID.mention), [])
   await c.h.stop()
+  // No answer in time: the mail window; a late issue window still gets our buttons.
+  const d = await signedIn({ jira: withFrom({ openIssueDelay: 200 }), openIssueWaitMs: 20 })
+  await openWin(d, ID.mention, OWNER)
+  assert.deepEqual(shape(await itemButtons(d, ID.mention)).map((x) => x.id), ['mail', 'markRead'])
+  await d.h.stop()
+  // A mail whose key is only in a body: the mail window (no openIssue), and "Issue OPS-7" once read.
+  const e = await signedIn({ jira: withFrom() })
+  const o3 = await openWin(e, ID.link, OWNER)
+  assert.deepEqual(openIssueCalls(e), [])
+  assert.deepEqual(o3.buttons[0], { id: 'issue', label: 'Issue OPS-7', slot: 'start' })
+  await e.h.stop()
+})
+
+test('type buttons on a Jira window: only for the picked jira provider and an id Gmail handed over', async () => {
+  const b = await signedIn({ jira: withFrom() })
+  // Before the hand-over: none on Jira's window of that id.
+  assert.deepEqual(await itemButtons(b, ID.mention), [])
+  await b.ctx.sendPanel({ type: 'open', id: ID.mention })
+  assert.deepEqual(shape(await itemButtons(b, ID.mention)), [
+    { id: 'mail', label: 'The mail', slot: 'start' },
+    { id: 'markRead', label: 'Mark read', icon: 'check', slot: 'icon' },
+  ])
+  // Another opener, or an id Gmail did not hand over: none.
+  assert.deepEqual(await itemButtons(b, ID.mention, 'example.other'), [])
+  assert.deepEqual(await itemButtons(b, ID.done), [])
+  // The project picked another jira provider since: none (asked on every call).
+  const provider = b.ctx.services.provider
+  b.ctx.services.provider = () => 'example.jira2'
+  assert.deepEqual(await itemButtons(b, ID.mention), [])
+  b.ctx.services.provider = provider
+  // Our own mail window: the item buttons as icons, no "The mail".
+  assert.deepEqual(shape(await itemButtons(b, T.t1, 'bronos.gmail')), [{ id: 'markRead', label: 'Mark read', icon: 'check', slot: 'icon' }])
+  await b.h.stop()
+})
+
+test('"The mail" opens the mail window and closes Jira\'s; "Issue KEY" opens the issue and closes the mail window', async () => {
+  const b = await signedIn({ jira: withFrom(), extraThreads: personThread() })
+  await b.ctx.sendPanel({ type: 'open', id: PERSON })
+  const mail = (await itemButtons(b, PERSON)).find((x) => x.id === 'mail')
+  // A read guest's click, or one the app named no access for: refused, nothing opens.
+  assert.equal(await mail.run({}, READER), undefined)
+  assert.equal(await mail.run({}), undefined)
+  assert.equal(b.ctx.overlays.length, 0)
+  // A write guest's: the mail window (never through openIssue again), then { close: true }.
+  const calls = openIssueCalls(b).length
+  assert.deepEqual(await mail.run({}, WRITER), { close: true })
+  assert.equal(openIssueCalls(b).length, calls)
+  const o = b.ctx.overlays[0]
+  assert.deepEqual(o.spec.type, { name: 'inbox-item', data: { source: 'bronos.gmail', id: PERSON } })
+  assert.deepEqual(o.spec.buttons[0], { id: 'issue', label: 'Issue ABC-5', slot: 'start' })
+  o.connect(OWNER)
+  await until(() => kitView(o, 'c-owner').phase === 'ready')
+  // "Issue KEY": a read guest's click does nothing; the owner's opens the issue with what the mail was about, then closes.
+  o.click('issue', READER)
+  await new Promise((r) => setTimeout(r, 20))
+  assert.equal(openIssueCalls(b).length, calls)
+  assert.equal(o.closed, false)
+  o.click('issue', OWNER)
+  await until(() => o.closed)
+  assert.deepEqual(openIssueCalls(b).at(-1), ['openIssue', 'ABC-5', { from: { source: 'bronos.gmail', id: PERSON, why: 'Ann Smith commented', at: NOW - 60000 } }])
+  // A refused mail window: "The mail" throws (core keeps Jira's window open).
+  b.ctx.overlay.start = () => {
+    throw new Error('3 overlays open')
+  }
+  await assert.rejects(mail.run({}, OWNER), /3 overlays open/)
+  await b.h.stop()
+})
+
+test('"Issue KEY": a refused open keeps the mail window; a Jira without openIssue opens the issue page in the clicking view', async () => {
+  const b = await signedIn({ jira: withFrom({ openIssueError: 'jira: too many windows open' }) })
+  const o = await openWin(b, ID.mention, OWNER)
+  o.click('issue', OWNER)
+  await until(() => openIssueCalls(b).length === 2)
+  await until(() => /Could not open ABC-2/.test((b.ctx.lastState().notice || {}).text || ''))
+  assert.equal(o.closed, false)
+  await b.h.stop()
+  const c = await signedIn({ jira: fakeJiraService({ issues: ISSUES, noOpenIssue: true }) })
+  const o2 = await openWin(c, ID.mention, WRITER)
+  o2.click('issue', WRITER)
+  await until(() => c.ctx.external.length === 1)
+  assert.deepEqual(c.ctx.external, [`${JIRA_SITE}/browse/ABC-2`])
+  assert.deepEqual(c.ctx.externalOpts, [{ view: 'web:3' }])
+  assert.equal(o2.closed, false)
+  await c.h.stop()
+})
+
+test('Inbox\'s keep-open reaches Mark read on a Jira window; markReadOnOpen marks a Jira mail read once its issue is up', async () => {
+  const b = await signedIn({ jira: withFrom() })
+  await b.ctx.provided['inbox-feed'].act(ID.mention, 'open', { closeOnAction: false })
+  await b.ctx.provided['inbox-feed'].act(ID.other, 'open')
+  const keep = (await itemButtons(b, ID.mention)).find((x) => x.id === 'markRead')
+  const close = (await itemButtons(b, ID.other)).find((x) => x.id === 'markRead')
+  assert.equal(await keep.run({}, OWNER), undefined)
+  assert.deepEqual(await close.run({}, OWNER), { close: true })
+  await b.h.stop()
+  // markReadOnOpen on: written once Jira's window is up.
+  const c = await signedIn({ jira: withFrom(), project: { markReadOnOpen: true } })
+  const writes = () => c.gmail.calls.filter((x) => x.method !== 'GET').length
+  assert.equal(writes(), 0)
+  await c.ctx.sendPanel({ type: 'open', id: ID.mention })
+  await c.h.writesIdle()
+  assert.ok(writes() > 0, 'marked read')
+  await c.h.stop()
+  // A refused issue window with nobody looking at the mail window: never marked.
+  const d = await signedIn({ jira: withFrom({ openIssueError: 'refused' }), project: { markReadOnOpen: true } })
+  await d.ctx.sendPanel({ type: 'open', id: ID.mention })
+  await d.h.writesIdle()
+  assert.equal(d.gmail.calls.filter((x) => x.method !== 'GET').length, 0)
+  await d.h.stop()
+})
+
+test('the mail window\'s buttons: ids, slots and icons; Ask counts the notes; ⋯ reaches only the clicking view', async () => {
+  const b = await signedIn({ jira: withFrom({ openIssueError: 'refused' }) })
+  const o = await openWin(b, ID.mention, OWNER, READER)
+  assert.deepEqual(o.spec.buttons, [
+    { id: 'issue', label: 'Issue ABC-2', slot: 'start' },
+    { id: 'ask', label: 'Ask' },
+    { id: 'open-gmail', label: 'Open in Gmail', icon: 'open-external', slot: 'icon' },
+    { id: 'more', label: 'More: view and pictures', icon: 'icons/more.svg', slot: 'icon' },
+  ])
+  const ask = () => o.buttons.find((x) => x.id === 'ask').label
+  const notes = b.ctx.notes(`gmail:${ID.mention}`)
+  await notes.add({ quote: 'a', text: 'one' })
+  await until(() => ask() === 'Ask · 1 note')
+  await notes.add({ quote: 'b', text: '' })
+  await until(() => ask() === 'Ask · 2 notes')
+  await notes.remove('n1')
+  await notes.remove('n2')
+  await until(() => ask() === 'Ask')
+  assert.deepEqual(o.buttons.map((x) => x.id), ['issue', 'ask', 'open-gmail', 'more'])
+  // ⋯ opens the menu in the clicking view's copies only.
+  o.click('more', READER)
+  assert.deepEqual(ownMessages(o, 'c-read', 'menu'), [{ type: 'menu' }])
+  assert.deepEqual(ownMessages(o, 'c-owner', 'menu'), [])
+  o.click('more', { view: 'web:9', access: 'owner' })
+  assert.deepEqual(ownMessages(o, 'c-owner', 'menu'), [])
+  await b.h.stop()
+})
+
+test('the sender line\'s Unread chip follows ✓ / ◉ on an open window, in every copy', async () => {
+  const b = await signedIn()
+  const o = await openWin(b, ID.done, OWNER, READER)
+  assert.equal(kitView(o, 'c-owner').state.unread, true)
+  const read = (await itemButtons(b, ID.done, 'bronos.gmail')).find((x) => x.id === 'markRead')
+  await read.run({}, OWNER)
+  for (const c of ['c-owner', 'c-read']) assert.deepEqual(ownMessages(o, c, 'read').at(-1), { type: 'read', unread: false })
+  // A copy that connects later has it in the state.
+  o.connect(WRITER)
+  await until(() => kitView(o, 'c-write').phase === 'ready')
+  assert.equal(kitView(o, 'c-write').state.unread, false)
+  // Mark unread from the panel: back, everywhere.
+  await b.ctx.sendPanel({ type: 'markUnread', id: ID.done })
+  for (const c of ['c-owner', 'c-read', 'c-write']) await until(() => (ownMessages(o, c, 'read').at(-1) || {}).unread === true)
+  await b.h.stop()
 })
 
 test('no addSources and no jira.document call', async () => {
@@ -301,10 +528,11 @@ test('no addSources and no jira.document call', async () => {
     const code = fs.readFileSync(f, 'utf8').replace(/^\s*\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '')
     assert.doesNotMatch(code, /addSources/, f)
     assert.doesNotMatch(code, /\.document\(/, f)
+    assert.doesNotMatch(code, /\.announce\(/, f)
   }
-  // At run time, on an app with parts and one without.
+  // At run time: the mail windows of Jira mail (a key in the subject, one in a body), on a new app and an older one.
   for (const oldApp of [false, true]) {
-    const b = await signedIn({ oldApp })
+    const b = await signedIn({ oldApp, jira: withFrom({ openIssueError: 'refused' }) })
     const added = []
     const start = b.ctx.overlay.start
     b.ctx.overlay.start = (spec) => {
@@ -318,43 +546,4 @@ test('no addSources and no jira.document call', async () => {
     assert.deepEqual(b.jira.calls.filter((c) => c[0] === 'document'), [])
     await b.h.stop()
   }
-})
-
-test('without parts the chip opens the issue; a guest\'s click is refused', async () => {
-  const b = await signedIn({ oldApp: true })
-  const o = await openWin(b, ID.mention, OWNER, WRITER, READER)
-  assert.equal(o.announced, undefined)
-  assert.deepEqual(kitView(o, 'c-owner').state.chip, { key: 'ABC-2', canOpen: true })
-  assert.deepEqual(kitView(o, 'c-write').state.chip, { key: 'ABC-2', canOpen: false })
-  assert.deepEqual(kitView(o, 'c-read').state.chip, { key: 'ABC-2', canOpen: false })
-  // A guest's click, one with no or a malformed `from`, and a key the window did not find: refused.
-  o.send({ type: 'openIssue', key: 'ABC-2' }, WRITER)
-  o.send({ type: 'openIssue', key: 'ABC-2' }, READER)
-  o.send({ type: 'openIssue', key: 'ABC-2' })
-  o.send({ type: 'openIssue', key: 'ABC-2' }, { view: 'desktop', copy: 'c-owner' })
-  o.send({ type: 'openIssue', key: 'XYZ-9' }, OWNER)
-  await new Promise((r) => setTimeout(r, 30))
-  assert.deepEqual(b.jira.calls.filter((c) => c[0] === 'openIssue'), [])
-  assert.deepEqual(b.ctx.external, [])
-  // The owner's: the Jira plugin's own window.
-  o.send({ type: 'openIssue', key: 'ABC-2' }, OWNER)
-  await until(() => b.jira.calls.some((c) => c[0] === 'openIssue'))
-  assert.equal(b.jira.calls.find((c) => c[0] === 'openIssue')[1], 'ABC-2')
-  assert.deepEqual(b.ctx.external, [])
-  await b.h.stop()
-  // A Jira without openIssue (service v1): the issue's page in the clicking view's browser.
-  const c = await signedIn({ oldApp: true, jira: fakeJiraService({ issues: ISSUES, noOpenIssue: true }) })
-  const o2 = await openWin(c, ID.mention, OWNER)
-  o2.send({ type: 'openIssue', key: 'ABC-2' }, OWNER)
-  await until(() => c.ctx.external.length === 1)
-  assert.deepEqual(c.ctx.external, [`${JIRA_SITE}/browse/ABC-2`])
-  assert.deepEqual(c.ctx.externalOpts, [{ view: 'desktop' }])
-  await c.h.stop()
-  // An app with announce but no ctx.overlay.part: no part can draw the issue, so the chip.
-  const d = await signedIn()
-  delete d.ctx.overlay.part
-  const o3 = await openWin(d, ID.mention, OWNER)
-  assert.equal(o3.announced, undefined)
-  assert.deepEqual(kitView(o3, 'c-owner').state.chip, { key: 'ABC-2', canOpen: true })
-  await d.h.stop()
 })
