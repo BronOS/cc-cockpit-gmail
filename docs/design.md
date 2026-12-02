@@ -183,7 +183,11 @@ around a narrow strip of mail became core's header and one column of mail. Code:
   is an http(s) URL of the mail or its details (in the clicking view's browser), and runs Try again for the owner.
 - **Holder mode**: an app before overlays in every view names no copy and no access, so the kit's holder mode is
   one page with read access (fail closed): no Show images, no Try again, never marked read on open.
-- **The page** (`thread.js`, never `innerHTML`): one column, at most 720 px, centred. The subject is the page's
+- **The page** (`thread.js`, never `innerHTML`): one column, at most 720 px, centred; its side padding is the mail's
+  margin (the kit document adds none), so a 600 px newsletter fits the sender's-design frame without a sideways
+  scroll. That frame runs no script and has an opaque origin, so its height is estimated from its document
+  (`originalHeight`: text, block breaks, pictures' heights, erring high), at most 70vh; a short mail no longer sits
+  in a mostly blank box. The subject is the page's
   heading; the newest message is in full under its sender line (initials, name, address, the time and an Unread
   chip that follows Mark read / unread while the window is open: `{ type: 'read', unread }`); its "to …" line opens
   the details (From, To, Cc, Date, Labels, the message count, the Gmail link) as a popover. Earlier messages are one
@@ -390,8 +394,8 @@ ported, its text and the user's site and name not).
   and **The mail** (`slot: 'start'`), which opens the mail window (never through `openIssue`), then returns
   `{ close: true }`.
 - The mail window of a Jira mail has **Issue KEY** (`slot: 'start'`): `openIssue` with the same `from`, then this
-  window closes once Jira answered `from: true`; a refused open, or no hand-over, keeps it (a refusal's panel notice
-  says why). A Jira without `openIssue`: the issue's page in the clicking view's browser, and the window stays.
+  window closes once Jira answered `from: true`; a refused open, or no hand-over, keeps it (a refusal says why in a
+  toast in the clicking view and in the panel's notice). A Jira without `openIssue`: the issue's page in the clicking view's browser, and the window stays.
 - The swaps are the owner's only. The app refuses an overlay opened under a guest's view, and its origin view
   follows a button handler's work only while the handler's returned promise is pending, so both handlers return
   theirs; a guest's swap could only fail, or with the view lost, act as the owner. A write guest's "Issue KEY" gets

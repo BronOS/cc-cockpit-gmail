@@ -562,6 +562,8 @@ test('"Issue KEY": a refused open keeps the mail window; a Jira without openIssu
   await until(() => openIssueCalls(b).length === 2)
   await until(() => /Could not open ABC-2/.test((b.ctx.lastState().notice || {}).text || ''))
   assert.equal(o.closed, false)
+  // In the window too, in the clicking view: the click does not seem to do nothing.
+  assert.deepEqual(ownMessages(o, 'c-owner', 'notice'), [{ type: 'notice', text: 'Could not open ABC-2: jira: too many windows open' }])
   await b.h.stop()
   const c = await signedIn({ jira: fakeJiraService({ issues: ISSUES, noOpenIssue: true }) })
   const OWNER_WEB = { view: 'web:5', access: 'owner', copy: 'c-owner-web' }

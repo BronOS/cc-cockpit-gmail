@@ -363,3 +363,17 @@ test('the drawer requests and the pictures line', () => {
   assert.equal(TL.picturesLine(1), '1 picture hidden')
   assert.equal(TL.picturesLine(0), '')
 })
+
+test('threadlogic: a short mail\'s original frame is about its own height, a long one keeps the 70vh cap; toasts last longer for longer text', () => {
+  const L = require('../panels/threadlogic.js')
+  const short = '<!doctype html><html><head><style>p { color: red; ' + 'x'.repeat(5000) + ' }</style></head><body><p>Thanks, see you at 3.</p></body></html>'
+  assert.equal(L.originalHeight(short), L.ORIGINAL_MIN_PX, 'styles count for nothing; a two-line mail gets the minimum')
+  const news = '<body><table>' + '<tr><td>' + 'Lorem ipsum dolor sit amet. '.repeat(10) + '</td></tr>'.repeat(1) + '</table>' + '<img src="cid:a" height="300"><img src="cid:b"></body>'
+  const h = L.originalHeight(news)
+  assert.ok(h > 300 + 160 && h < 1200, String(h))
+  // A long newsletter is past any window height: the page's min(70vh, …) keeps it at 70vh.
+  assert.ok(L.originalHeight('<body>' + '<p>word word word</p>'.repeat(400) + '</body>') > 2000)
+  assert.equal(L.originalHeight(''), L.ORIGINAL_MIN_PX)
+  assert.equal(L.toastMs('ok'), 2670)
+  assert.equal(L.toastMs('x'.repeat(1000)), 8000)
+})

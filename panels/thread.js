@@ -205,6 +205,8 @@ function showView(v) {
     if (!slot) continue
     if (v === 'original' && !win.originals.has(id)) {
       const frame = ccKit.mountOriginal(slot, { html, assets: (a) => win.assets.get(a) || null, title: 'As the sender designed it' })
+      // The kit's frame is 70vh; a short mail gets about its own height (threadlogic's originalHeight).
+      if (frame.frame) frame.frame.style.height = `min(70vh, ${originalHeight(html)}px)`
       mounted.push(frame)
       win.originals.set(id, frame)
     }
@@ -335,7 +337,7 @@ function toast(text) {
   t.textContent = text
   t.hidden = false
   window.clearTimeout(toastTimer)
-  toastTimer = window.setTimeout(() => (t.hidden = true), 2600)
+  toastTimer = window.setTimeout(() => (t.hidden = true), toastMs(text))
 }
 
 function onHost(m) {

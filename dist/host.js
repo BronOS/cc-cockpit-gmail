@@ -1347,6 +1347,8 @@ function start(ctx, io = {}) {
         if (url) await openFor(url, from)
         return
       }
+      // In the window too (the click would otherwise seem to do nothing): a toast in the clicking view's copies.
+      if (typeof win.page.toView === 'function') win.page.toView(from, { type: 'notice', text: cut(`Could not open ${key}: ${msg}`, 300) })
       return setNotice(`Could not open ${key}: ${msg}`, 'error')
     }
     // No hand-over (an older Jira, no time to send, or Jira dropped the `from`): its window has no way back to the
