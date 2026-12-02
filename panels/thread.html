@@ -38,7 +38,8 @@
       .opens-details:hover { color: var(--cc-fg); }
       /* Earlier messages of a thread: one line each, opening in place. */
       #col details.mail-msg { border: 1px solid var(--cc-border); border-radius: 8px; margin: 0 0 8px; padding: 0; }
-      #col details.mail-msg > summary { list-style: none; cursor: pointer; display: flex; gap: 10px; align-items: center; padding: 7px 12px; font-size: 12.5px; }
+      #col details.mail-msg > summary { list-style: none; cursor: pointer; display: flex; gap: 10px; align-items: center; padding: 7px 12px; margin: 0; border-bottom: 0; font-size: 12.5px; font-weight: 400; }
+      #col details.mail-msg > summary .mail-name { font-weight: 600; }
       #col details.mail-msg > summary::-webkit-details-marker { display: none; }
       #col details.mail-msg > summary:hover { background: var(--cc-surface-2); }
       #col details.mail-msg > summary .mail-avatar { width: 22px; height: 22px; font-size: 10px; flex: none; }
@@ -69,6 +70,9 @@
       #menu button[aria-checked="true"] { font-weight: 700; }
       #menu .mark { width: 12px; flex: none; }
       #details { position: fixed; z-index: 20; min-width: 340px; max-width: 560px; background: var(--cc-bg-menu); border: 1px solid var(--cc-border-strong); border-radius: 8px; padding: 10px 14px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35); font-size: 12px; }
+      /* The details reuse the kit's document; inside a popover it needs none of a page's room. */
+      #details .cc-kit-doc { padding: 0; max-width: none; margin: 0; }
+      #details .cc-kit-doc dl.facts { padding: 0; margin: 0; border: 0; background: none; }
       #toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); z-index: 40; background: var(--cc-bg-menu); border: 1px solid var(--cc-border-strong); border-radius: 8px; padding: 6px 14px; font-size: 12px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35); }
     </style>
   </head>

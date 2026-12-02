@@ -532,6 +532,25 @@ test('Open: the mail window, a perView overlay asked for before the thread is re
   await h.stop()
 })
 
+test('Ask and ⋯ reach only the clicking view\'s copies; a read view or an unknown caller opens nothing', async () => {
+  const { ctx, h } = await signedIn()
+  const o = await openWindow(ctx, T.t1, OWNER, WRITER, READER)
+  const kitOnly = (copy) => o.sent(copy).filter((m) => m.type === 'cc-kit.drawer' || m.type === 'menu')
+  // A header click carries the view and its access, never a copy.
+  o.click('ask', { view: 'desktop', access: 'owner' })
+  o.click('more', { view: 'web:3', access: 'write', person: 'Bob' })
+  // Core gives a read view no header buttons; a click claiming one, or with no caller, is refused anyway.
+  o.click('ask', { view: 'web:2', access: 'read', person: 'Ann' })
+  o.click('more', { view: 'web:2', access: 'read', person: 'Ann' })
+  o.click('ask', undefined)
+  o.click('more', { access: 'owner' })
+  await new Promise((r) => setTimeout(r, 10))
+  assert.deepEqual(kitOnly('c-owner'), [{ type: 'cc-kit.drawer', toggle: true }])
+  assert.deepEqual(kitOnly('c-write'), [{ type: 'menu' }])
+  assert.deepEqual(kitOnly('c-read'), [])
+  await h.stop()
+})
+
 test('Open an alert group: its newest threads in one window, a search link in Gmail', async () => {
   const { ctx, h } = await signedIn()
   const o = await openWindow(ctx, 'alert:HighCPU', OWNER)

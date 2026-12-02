@@ -153,13 +153,24 @@ function draw(s) {
     else ask = null
   }
   const notesPane = el('div')
-  const notes = ccKit.mountNotes(notesPane, { canWrite: access.write, rendered: doc, onCount: (n) => win && win.drawer && win.drawer.setLabel('notes', n ? `Notes · ${n}` : 'Notes') })
+  // The Notes tab says how many there are; the first count can come before the drawer is mounted.
+  let noteCount = 0
+  const label = () => win && win.drawer && win.drawer.setLabel('notes', noteCount ? `Notes · ${noteCount}` : 'Notes')
+  const notes = ccKit.mountNotes(notesPane, {
+    canWrite: access.write,
+    rendered: doc,
+    onCount: (n) => {
+      noteCount = n
+      label()
+    },
+  })
   const global = ccKit.mountGlobalNote(notesPane, { canWrite: access.write })
   mounted.push(notes, global)
   if (notes.el) tabs.push({ id: 'notes', label: 'Notes', panel: notesPane })
   if (tabs.length) {
     win.drawer = ccKit.mountSideTabs(drawerHost, { tabs, selected: init.tab, drawer: true })
     mounted.push(win.drawer)
+    label()
   }
 
   // The selection menu: Ask about this, Note, Discuss (core's popover), each only where this copy may write.
