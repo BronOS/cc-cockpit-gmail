@@ -9,7 +9,7 @@ const assert = require('node:assert/strict')
 const host = require('../dist/host')
 const J = require('../dist/lib/jira')
 const { esc } = require('../dist/lib/entities')
-const { withOrigin, fakeGmail, fakeOAuth, fakeCtx, fakeTriage, fakeJiraService, kitView, tokens, fixture, NOW, T, JIRA_SITE, OWNER, WRITER, READER } = require('./fakes')
+const { jiraTakesFrom, withOrigin, fakeGmail, fakeOAuth, fakeCtx, fakeTriage, fakeJiraService, kitView, tokens, fixture, NOW, T, JIRA_SITE, OWNER, WRITER, READER } = require('./fakes')
 
 const CLIENT_FILE = JSON.stringify(fixture('client_secret.json'))
 const JIRA = 'Acme Jira <jira@acme.atlassian.net>'
@@ -553,6 +553,60 @@ test('"Issue KEY" before the thread is read sends the row\'s time; an owner on a
   assert.deepEqual(b.jira.origins.at(-1), OWNER_WEB, 'under the owner\'s browser view')
   assert.equal(o.closed, true, 'Jira took it: the mail window closes')
   await b.h.stop()
+})
+
+test('"Issue KEY" that only focuses Jira\'s open window keeps that window\'s keep-open; a refused open leaves the entry as it was', async () => {
+  const b = await signedIn({ jira: withFrom() })
+  // From the panel: Jira's window, which closes after ✓.
+  await b.ctx.sendPanel({ type: 'open', id: ID.mention })
+  // From Inbox with keep-open while Jira refuses: the mail window (kept after ✓), and the entry as it was.
+  b.jira.opts.openIssueError = 'jira: too many windows open'
+  await b.ctx.provided['inbox-feed'].act(ID.mention, 'open', { closeOnAction: false })
+  const o = b.ctx.overlays.at(-1)
+  assert.equal(o.spec.type.data.closeOnAction, false)
+  assert.equal((await itemButtons(b, ID.mention))[0].id, 'mail', 'Jira\'s window keeps Gmail\'s buttons')
+  // "Issue KEY" from that mail window: Jira only focuses its window, which still closes after ✓.
+  b.jira.opts.openIssueError = undefined
+  o.connect(OWNER)
+  await until(() => kitView(o, 'c-owner').phase === 'ready')
+  await o.click('issue', OWNER)
+  assert.equal(o.closed, true)
+  const markRead = (await itemButtons(b, ID.mention)).find((x) => x.id === 'markRead')
+  assert.deepEqual(await press(markRead, OWNER), { close: true }, 'the window the panel opened')
+  await b.h.writesIdle()
+  await b.h.stop()
+})
+
+test('while a reopen waits for Jira, ✓ on Jira\'s open window does what that window was opened to do', async () => {
+  const b = await signedIn({ jira: withFrom() })
+  await b.ctx.provided['inbox-feed'].act(ID.mention, 'open', { closeOnAction: false })
+  b.jira.opts.openIssueDelay = 100
+  const reopen = b.ctx.sendPanel({ type: 'open', id: ID.mention })
+  await until(() => openIssueCalls(b).length === 2)
+  const markRead = (await itemButtons(b, ID.mention)).find((x) => x.id === 'markRead')
+  assert.equal(await press(markRead, OWNER), undefined, 'kept open, as Inbox asked')
+  await reopen
+  await b.h.writesIdle()
+  await b.h.stop()
+})
+
+test('the fake Jira takes a from as Jira does and keeps one window per issue', async () => {
+  const f = (o = {}) => ({ source: 'bronos.gmail', id: 'A', why: 'Ann Smith commented', at: 5, ...o })
+  assert.equal(jiraTakesFrom(f(), 'bronos.gmail'), true)
+  assert.equal(jiraTakesFrom(f({ why: '  padded  ' }), 'bronos.gmail'), true, 'Jira trims')
+  for (const bad of [{ why: '   ' }, { why: '' }, { source: 'example.other' }, { at: 0 }, { at: -1 }, { why: 'x'.repeat(121) }, { id: '' }]) {
+    assert.equal(jiraTakesFrom(f(bad), 'bronos.gmail'), false, JSON.stringify(bad))
+  }
+  const j = withFrom()
+  assert.deepEqual(await j.openIssue('ABC-1', { from: f({ why: '   ' }) }), { opened: true }, 'blank: dropped')
+  assert.deepEqual(await j.openIssue('ABC-1', { from: f({ source: 'example.other' }) }), { opened: true }, 'not the caller: dropped')
+  // One window per issue: the same item focuses it, another item's open replaces it.
+  assert.deepEqual(await j.openIssue('ABC-1', { from: f() }), { opened: true, from: true })
+  assert.deepEqual(await j.openIssue('ABC-1', { from: f() }), { opened: true, from: true, focused: true })
+  assert.deepEqual(await j.openIssue('ABC-1', { from: f({ id: 'B' }) }), { opened: true, from: true })
+  assert.deepEqual(await j.openIssue('ABC-1', { from: f() }), { opened: true, from: true }, 'A replaced B')
+  j.closeWindow('A')
+  assert.deepEqual(await j.openIssue('ABC-1', { from: f() }), { opened: true, from: true }, 'closed: a new window')
 })
 
 test('"Issue KEY": a refused open keeps the mail window; a Jira without openIssue opens the issue page in the clicking view', async () => {

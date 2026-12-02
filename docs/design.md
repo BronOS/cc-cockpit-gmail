@@ -387,7 +387,9 @@ ported, its text and the user's site and name not).
 - The hand-over: Gmail keeps the ids it handed to `openIssue` this run (`handed`: id -> `{ keep, key, why, at }`,
   at most 500, `keep` being Inbox's keep-open: each open hands its own, except when Jira answers `focused: true`
   (it only brought its open window of that mail to the front, which still behaves as the open that made it asked);
-  Gmail cannot see Jira's window close, so only that answer tells the two apart). On an `inbox-item` overlay its item buttons appear only when the app's `opener` is
+  Gmail cannot see Jira's window close, so only that answer tells the two apart. While an open waits for Jira the
+  entry keeps the earlier `keep`, and a refused open or swap, or one Jira kept no `from` for, leaves the entry as
+  it was before it (none: the id is forgotten); a timeout keeps the waiting entry, as a late window is accepted). On an `inbox-item` overlay its item buttons appear only when the app's `opener` is
   the project's picked `jira` provider (`ctx.services.provider('jira')`, asked on every call) and the id is in
   `handed`, never on the overlay's data alone, and each press checks that again with the overlay's info the app
   gives then (the list may be older than a change of the pick or of `handed`). There: ✓ / ◉ as on the mail window,

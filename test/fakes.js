@@ -652,11 +652,14 @@ function fakeJiraService(opts = {}) {
     // `opts.openFrom`: a Jira that takes `from` (its site() says so, its answer too); `opts.openIssueDelay`: answers late.
     // Jira's window is an overlay: refused under a guest's view, like the app; `origins` records the view each call had.
     j.origins = []
-    // Jira's open windows of handed mails (`source:id`): a second open of one only focuses it (`focused: true`);
-    // `j.closeWindow(id)` is the person closing it.
-    j.windows = new Set()
+    // Jira's issue windows: one per issue key, showing the item (`source:id`) whose `from` opened it. An open of the
+    // same item focuses it (`focused: true`); another item's open replaces it, as Jira does. `j.closeWindow(id)` is
+    // the person closing the window that shows that item.
+    j.windows = new Map()
     j.opts = opts // live: a test may change what this Jira does between calls
-    j.closeWindow = (id) => j.windows.delete(`${opts.caller || 'bronos.gmail'}:${id}`)
+    j.closeWindow = (id) => {
+      for (const [key, item] of j.windows) if (item === `${opts.caller || 'bronos.gmail'}:${id}`) j.windows.delete(key)
+    }
     j.openIssue = async (key, o) => {
       j.calls.push(['openIssue', key, o])
       j.origins.push(originNow())
@@ -665,13 +668,13 @@ function fakeJiraService(opts = {}) {
       if (opts.openIssueError) throw new Error(opts.openIssueError)
       // `opts.dropFrom`: a Jira that drops every `from` (a rule Gmail does not know): its plain window, no `from: true`.
       if (!(opts.openFrom && !opts.dropFrom && o && jiraTakesFrom(o.from, opts.caller || 'bronos.gmail'))) return { opened: true }
-      const w = `${o.from.source}:${o.from.id}`
-      const focused = j.windows.has(w)
-      j.windows.add(w)
+      const item = `${o.from.source}:${o.from.id}`
+      const focused = j.windows.get(key) === item
+      j.windows.set(key, item)
       return { opened: true, from: true, ...(focused ? { focused: true } : {}) }
     }
   }
   return j
 }
 
-module.exports = { withOrigin, fakeOverlay, kitView, until, OWNER, WRITER, READER, fakeJiraService, JIRA_SITE, fakeGmail, fakeOAuth, fakeSecrets, fakeStorage, fakeCtx, fakeTriage, tokens, fixture, tmpDir, picture, json, API, ME, NOW, T, CLIENT_ID, CLIENT_SECRET, SETTINGS_CLIENT }
+module.exports = { jiraTakesFrom, withOrigin, fakeOverlay, kitView, until, OWNER, WRITER, READER, fakeJiraService, JIRA_SITE, fakeGmail, fakeOAuth, fakeSecrets, fakeStorage, fakeCtx, fakeTriage, tokens, fixture, tmpDir, picture, json, API, ME, NOW, T, CLIENT_ID, CLIENT_SECRET, SETTINGS_CLIENT }

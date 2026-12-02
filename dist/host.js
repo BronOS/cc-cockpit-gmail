@@ -853,7 +853,7 @@ function start(ctx, io = {}) {
 
   /**
    * Remember a mail handed to openIssue (the newest last; the oldest forgotten past HANDED_MAX). Each open hands its
-   * own `keep`; handedOver puts back the earlier one when Jira only focused its open window.
+   * own `keep` (handPending, handTaken and handUndone decide which, by Jira's answer).
    */
   function hand(tid, entry) {
     handed.delete(tid)
@@ -861,15 +861,28 @@ function start(ctx, io = {}) {
     while (handed.size > HANDED_MAX) handed.delete(handed.keys().next().value)
   }
 
-  /**
-   * A hand-over Jira took (`from: true`). When Jira only brought its open window of the same mail to the front
-   * (`focused: true`), that window still behaves as the open that made it asked, so the entry keeps that `keep`
-   * (Inbox's keep-open must not turn into "close after ✓" from the panel, nor the reverse); a new window takes the
-   * new one. Gmail cannot see Jira's window close, so only Jira's answer can tell the two apart.
+  /*
+   * One open's hand-over, in three steps, so a Jira window already open for the mail keeps behaving as the open that
+   * made it asked (Inbox's keep-open must not turn into "close after ✓" from the panel, nor the reverse) until Jira
+   * says what this open did. Gmail cannot see Jira's window close, so only Jira's answer tells a focus from a new window.
+   * - handPending: the entry for the wait, with the earlier entry's `keep` while there is one (a ✓ pressed on that
+   *   window meanwhile does what it did); returns the earlier entry.
+   * - handTaken: Jira kept the `from`. `focused: true` (it only brought its open window of the mail to the front)
+   *   keeps the earlier `keep`; a new window takes this open's.
+   * - handUndone: refused, or no hand-over: the earlier entry as it was, else none. A timeout leaves the pending
+   *   entry (a late window is accepted).
    */
-  function handedOver(tid, had, answer) {
-    const now = handed.get(tid)
-    if (now && had && answer.focused === true && had.key === now.key) handed.set(tid, { ...now, keep: had.keep })
+  function handPending(tid, entry) {
+    const had = handed.get(tid) || null
+    hand(tid, had && had.key === entry.key ? { ...entry, keep: had.keep } : entry)
+    return had
+  }
+  function handTaken(tid, had, entry, answer) {
+    hand(tid, { ...entry, keep: answer.focused === true && had && had.key === entry.key ? had.keep : entry.keep })
+  }
+  function handUndone(tid, had) {
+    if (had) hand(tid, had)
+    else handed.delete(tid)
   }
 
   /**
@@ -915,16 +928,16 @@ function start(ctx, io = {}) {
     // No time Jira takes (it refuses 0 or less, and with it the whole `from`): the mail window, with "Issue KEY".
     if (!m.at) return { opened: false, key: m.key }
     const tid = which.thread
-    const had = handed.get(tid)
-    hand(tid, { keep: keep === true, key: m.key, why: m.why, at: m.at })
+    const entry = { keep: keep === true, key: m.key, why: m.why, at: m.at }
+    const had = handPending(tid, entry)
     let answer
     try {
       answer = await within(jira.openIssue(m.key, { from: { source: ctx.pluginId, id: tid, why: m.why, at: m.at } }), openIssueWait(), 'the Jira plugin')
     } catch (e) {
       ctx.log.info(`jira: openIssue ${m.key} for ${tid}: ${e && e.message ? e.message : e}; the mail window instead`)
-      // A refusal opened nothing: the id is forgotten. Past the wait the issue's window may still come (accepted),
-      // so its buttons keep working.
-      if (!(e && e.timeout)) handed.delete(tid)
+      // A refusal opened nothing: the entry is as before this open (none: the id is forgotten). Past the wait the
+      // issue's window may still come (accepted), so its buttons keep working.
+      if (!(e && e.timeout)) handUndone(tid, had)
       return { opened: false, key: m.key }
     }
     // Jira says `from: true` when it kept what the mail was about. Without it (it dropped the `from`) its window is a
@@ -932,10 +945,10 @@ function start(ctx, io = {}) {
     // mail window opens as well (the mail is never marked read on a window that does not show it).
     if (!answer || answer.from !== true) {
       ctx.log.info(`jira: openIssue ${m.key} for ${tid} kept no from; the mail window as well`)
-      handed.delete(tid)
+      handUndone(tid, had)
       return { opened: false, key: m.key }
     }
-    handedOver(tid, had, answer)
+    handTaken(tid, had, entry, answer)
     issueOpened(tid, row)
     return { opened: true }
   }
@@ -1320,9 +1333,9 @@ function start(ctx, io = {}) {
     const j = await jiraSite.get(JIRA_SITE_WAIT_MS)
     let opts = null
     let swapHad = null
+    let entry = null
     if (j && j.openFrom === true && tid) {
       const had = handed.get(tid)
-      swapHad = had
       let about = had && had.key === key ? had : win.t ? J.mailFrom(win.t.messages.map(compactMessage), j, win.t.title, key) : null
       // Before the thread is read (or a read that gave no time): what the row says, as an open from the row does.
       if (!about || !about.at) {
@@ -1332,7 +1345,8 @@ function start(ctx, io = {}) {
       }
       // No time at all (Jira refuses 0): a plain open, and this window stays.
       if (about && about.at) {
-        hand(tid, { keep: win.keep === true, key, why: about.why, at: about.at })
+        entry = { keep: win.keep === true, key, why: about.why, at: about.at }
+        swapHad = handPending(tid, entry)
         opts = { from: { source: ctx.pluginId, id: tid, why: about.why, at: about.at } }
       }
     }
@@ -1347,6 +1361,8 @@ function start(ctx, io = {}) {
         if (url) await openFor(url, from)
         return
       }
+      // A refused swap leaves the entry as it was (a timeout keeps the pending one: a late window is accepted).
+      if (opts && !(e && e.timeout)) handUndone(tid, swapHad)
       // In the window too (the click would otherwise seem to do nothing): a toast in the clicking view's copies.
       if (typeof win.page.toView === 'function') win.page.toView(from, { type: 'notice', text: cut(`Could not open ${key}: ${msg}`, 300) })
       return setNotice(`Could not open ${key}: ${msg}`, 'error')
@@ -1354,10 +1370,10 @@ function start(ctx, io = {}) {
     // No hand-over (an older Jira, no time to send, or Jira dropped the `from`): its window has no way back to the
     // mail, so this one stays.
     if (!opts || !answer || answer.from !== true) {
-      if (opts) handed.delete(tid)
+      if (opts) handUndone(tid, swapHad)
       return
     }
-    handedOver(tid, swapHad, answer)
+    handTaken(tid, swapHad, entry, answer)
     if (!win.ended) win.handle.close()
   }
 
