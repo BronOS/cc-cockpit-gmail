@@ -267,6 +267,32 @@ test('mail layout: the subject first, then each message with avatar, sender line
   assert.doesNotMatch(when(at, at + 3 * 86400000), /^Today/)
 })
 
+test('mail layout, folded (the window): the newest message in full, earlier ones one line each; its Unread chip and "to …" are parts', () => {
+  const at = Date.UTC(2026, 10, 6, 14, 9)
+  const messages = [
+    mailMsg('m1', { at: at - 7200000, html: '<p>First text</p>' }),
+    mailMsg('m2', { at: at - 3600000, unread: true, from: 'Bob Example <bob@example.com>', html: '<p>Second text</p>' }),
+    mailMsg('m3', { at, html: '<p>Newest text</p>' }),
+  ]
+  const d = threadDocument({ title: 'Plan', mail: true, fold: true, now: at + 60000, messages })
+  assertReviewerSafe(d.html)
+  const earlier = d.html.match(/<details class="mail-msg">/g) || []
+  assert.equal(earlier.length, 2, 'two earlier messages fold')
+  assert.match(d.html, /<details class="mail-msg"><summary class="mail-head"><span class="mail-avatar">AE<\/span><span class="mail-who"><span class="mail-name">Ann Example<\/span> <span class="mail-to">[^<]*<\/span><\/span><span class="mail-when">[^<]*<\/span><\/summary>\n<div class="mail-to">to Me, Bob Example<\/div><div class="mail-body"><p>First text<\/p><\/div><\/details>/)
+  // An earlier unread one says so on its line.
+  assert.match(d.html, /<span class="mail-name">Bob Example<\/span>.*?<span class="mail-chip">Unread<\/span><\/span><\/summary>/)
+  // The newest: in full, its chip a part even when it is read (the page shows it by the thread's state).
+  assert.match(d.html, /<div class="mail-msg"><div class="mail-head">.*<div class="mail-to" data-part="recipients">to Me, Bob Example<\/div>.*<span class="mail-chip" data-part="unread">Unread<\/span>.*<p>Newest text<\/p>/s)
+  assert.equal((d.html.match(/data-part="unread"/g) || []).length, 1)
+  // A single mail is its own newest.
+  const one = threadDocument({ title: 'One', mail: true, fold: true, now: at, messages: [mailMsg('m1', { at })] })
+  assert.doesNotMatch(one.html, /<details class="mail-msg">/)
+  assert.match(one.html, /data-part="unread"/)
+  // The originals' markers still land in a folded message.
+  const orig = threadDocument({ title: 'O', mail: true, fold: true, original: true, now: at, messages: messages.slice(0, 2) })
+  assert.match(orig.html, /<details class="mail-msg">.*<div class="mail-body" data-reader="m1">.*<div data-original="m1"><\/div><\/details>/s)
+})
+
 test('mail layout: remote pictures are placeholders; the bar counts the ones not shown and offers the buttons when asked', () => {
   const html = '<p>Sale</p><img src="https://cdn.example.com/hero.png" alt="Hero" width="600"><img src="https://cdn.example.com/two.png" alt="Two" width="600"><img src="https://cdn.example.com/logo.png" alt="Example Co">'
   const msgs = [mailMsg('m1', { html })]

@@ -708,7 +708,7 @@ function start(ctx, io = {}) {
     const remoteAssets = remoteLoad ? (await remoteLoad).assets : []
     const loadedIds = new Set(remoteAssets.map((a) => a.id))
     assets = [...assets, ...remoteAssets]
-    const opts = { title: t.title, messages: t.messages, assets: byKey, bodies: t.bodies, url: t.url, labels: await labelNames(t.messages), note: t.note, mail: true, original: true, now: now(), remote: { loaded: (id) => loadedIds.has(id) } }
+    const opts = { title: t.title, messages: t.messages, assets: byKey, bodies: t.bodies, url: t.url, labels: await labelNames(t.messages), note: t.note, mail: true, fold: true, original: true, now: now(), remote: { loaded: (id) => loadedIds.has(id) } }
     const built = buildCards(opts)
     const rest = byWeight(built.remote.filter((r) => !loadedIds.has(r.id)))
     // The bar's Always show names the newest sender whose pictures wait (buildCards lists oldest first).

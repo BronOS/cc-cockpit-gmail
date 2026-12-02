@@ -89,6 +89,8 @@ function labelNames(ids, names = {}) {
  * @param {{ actions?: boolean, address?: string }} [o.images] the bar's buttons and the sender they name
  * @param {number} [o.now] the clock, for "Today 09:09"
  * @param {object} [o.built] buildCards' answer for these options, when the host already built it
+ * @param {boolean} [o.fold] with o.mail (the mail window): the newest message in full, the earlier ones one line each
+ *   (a `details` that opens in place), the newest one's Unread chip and "to …" as parts the page finds
  * @param {boolean} [o.original] with o.mail: each message's original (the window's Original view) in `originals`, and the markers that place it (`data-reader`, `data-original`)
  * @returns {{ html: string, aside?: string, omitted: number, remoteImages: number, remote: object[], originals: { id: string, html: string }[] }}
  */
@@ -154,7 +156,9 @@ function buildCards(o) {
   const remote = new Map()
   const originals = []
   const cards = msgs.map((raw, i) => {
-    const r = messageCard(raw, facts[i], assets, o.bodies, { mail: Boolean(o.mail), remote: o.remote, now: o.now, original: o.mail && o.original ? `m${i + 1}` : null })
+    // `o.fold` (the mail window): the newest message in full, each earlier one a line that opens in place.
+    const fold = o.mail && o.fold ? (i < msgs.length - 1 ? 'earlier' : 'newest') : null
+    const r = messageCard(raw, facts[i], assets, o.bodies, { mail: Boolean(o.mail), remote: o.remote, now: o.now, original: o.mail && o.original ? `m${i + 1}` : null, fold })
     remoteImages += r.remoteImages
     for (const x of r.remote) if (!remote.has(x.id)) remote.set(x.id, { ...x, messageId: String(raw.id), address: facts[i].address })
     originals.push(r.original || null)
@@ -267,8 +271,19 @@ function messageCard(raw, m, assets, bodies, x = {}) {
     const name = m.from || m.address || 'unknown'
     const from = `<div class="mail-from"><span class="mail-name">${esc(name)}</span>${m.address && m.address !== name ? `<span class="mail-addr">${esc(m.address)}</span>` : ''}</div>`
     const to = [m.to ? `to ${names(m.to)}` : '', m.cc ? `cc ${names(m.cc)}` : ''].filter(Boolean).join(' · ')
-    const time = `<div class="mail-when">${esc(when(m.at, x.now))}${m.unread ? '<br><span class="mail-chip">Unread</span>' : ''}</div>`
-    const head = `<div class="mail-head"><div class="mail-avatar">${esc(initials(m.from, m.address))}</div><div class="mail-who">${from}${to ? `<div class="mail-to">${to}</div>` : ''}</div>${time}</div>`
+    // The newest message of a folded thread always carries its Unread chip, as a part the page shows or hides by
+    // the thread's read state (Mark read / unread while the window is open): the text stays the same, so the
+    // notes' anchors do too. Its "to …" is a part the page opens the details from.
+    const newest = x.fold === 'newest'
+    const chip = newest ? '<br><span class="mail-chip" data-part="unread">Unread</span>' : m.unread ? '<br><span class="mail-chip">Unread</span>' : ''
+    const time = `<div class="mail-when">${esc(when(m.at, x.now))}${chip}</div>`
+    const toLine = to ? `<div class="mail-to"${newest ? ' data-part="recipients"' : ''}>${to}</div>` : ''
+    if (x.fold === 'earlier') {
+      // One line (avatar, name, the start of the text, time) that opens in place: a details, no script.
+      const line = `<summary class="mail-head"><span class="mail-avatar">${esc(initials(m.from, m.address))}</span><span class="mail-who"><span class="mail-name">${esc(name)}</span> <span class="mail-to">${esc(cut(m.snippet || '', 160))}</span></span><span class="mail-when">${esc(when(m.at, x.now))}${m.unread ? ' <span class="mail-chip">Unread</span>' : ''}</span></summary>`
+      return { html: `<details class="mail-msg">${line}\n${toLine}<div class="mail-body">${body}</div>${original ? '<!--original-->' : ''}${files ? `\n${files}` : ''}</details>`, remoteImages, remote, original }
+    }
+    const head = `<div class="mail-head"><div class="mail-avatar">${esc(initials(m.from, m.address))}</div><div class="mail-who">${from}${toLine}</div>${time}</div>`
     return { html: `<div class="mail-msg">${head}\n<div class="mail-body">${body}</div>${original ? '<!--original-->' : ''}${files ? `\n${files}` : ''}</div>`, remoteImages, remote, original }
   }
 
