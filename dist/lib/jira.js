@@ -265,9 +265,9 @@ function mailWhy(m, subject, key) {
 
 /**
  * The issue a thread row is about, decided from the row alone (before any window, read or unread, triage on
- * or off): `{ key, why, at }` when one of its messages is from Jira and the subject (or a Jira message's
- * subject, or its snippet's site link) names a key; else null (a key only in the body: Gmail's own window).
- * `why` and `at` come from the newest Jira message.
+ * or off; jiraFacts is triage's and looks at unread mail only): `{ key, why, at }` when one of its messages is
+ * from Jira and the row's subject, else the newest Jira message's subject, else that message's snippet's site
+ * link names a key; else null (a key only in a body: Gmail's own window). `why` and `at` come from that message.
  * @param {object} row poll.buildView's thread row
  * @param {{ site: string, senders: string[] }} j jiraContext
  */
@@ -277,10 +277,9 @@ function mailIssue(row, j) {
   const fromJira = msgs.filter((m) => isFromJira(m, j.senders)).sort((a, b) => (b.at || 0) - (a.at || 0))
   if (!fromJira.length) return null
   const subject = (row.facts && row.facts.subject) || ''
-  let key = keyFromSubject(subject)
-  if (!key) for (const m of fromJira) if ((key = keyFromSubject(m.subject) || keyFromLinks(m.snippet, j.site))) break
-  if (!key) return null
   const newest = fromJira[0]
+  const key = keyFromSubject(subject) || keyFromSubject(newest.subject) || keyFromLinks(newest.snippet, j.site)
+  if (!key) return null
   return { key, why: mailWhy(newest, subject, key), at: Number.isFinite(newest.at) ? newest.at : 0 }
 }
 

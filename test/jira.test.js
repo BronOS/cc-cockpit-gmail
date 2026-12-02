@@ -313,9 +313,10 @@ test('mailWhy and mailIssue: what a Jira mail was about, decided from the row al
   // The newest Jira message says why; a person's reply after it does not.
   const mixed = [jm({ at: 1, snippet: 'Ann Smith commented' }), jm({ at: 3, from: 'Bob Jones (Jira)', snippet: 'Bob Jones mentioned you on ABC-7' }), { address: 'ann@example.com', from: 'Ann', at: 9, snippet: 'see above' }]
   assert.deepEqual(J.mailIssue(row(mixed, 'Re: ABC-7 Fix'), j), { key: 'ABC-7', why: 'Bob Jones mentioned you', at: 3 })
-  // A key in a Jira message's subject, or in its snippet's site link.
+  // A key in the newest Jira message's subject, or in its snippet's site link; an older Jira message's is not read.
   assert.equal(J.mailIssue(row([jm({ subject: 'OPS-3 moved' })], 'Fwd: something'), j).key, 'OPS-3')
   assert.equal(J.mailIssue(row([jm({ snippet: `see ${JIRA_SITE}/browse/OPS-4 now` })], 'Fwd'), j).key, 'OPS-4')
+  assert.equal(J.mailIssue(row([jm({ at: 1, subject: 'OPS-3 moved' }), jm({ at: 2, subject: 'no key here' })], 'Fwd'), j), null)
   // No Jira message, no key (one in a body only), an alert row, no Jira: null.
   assert.equal(J.mailIssue(row([{ address: 'ann@example.com', subject: 'ABC-1' }], 'ABC-1 talk'), j), null)
   assert.equal(J.mailIssue(row([jm({})], 'A comment for you'), j), null)
@@ -474,7 +475,7 @@ test('Inbox\'s keep-open reaches Mark read on a Jira window; markReadOnOpen mark
   await d.h.stop()
 })
 
-test('the mail window\'s buttons: ids, slots and icons; Ask counts the notes; ⋯ reaches only the clicking view', async () => {
+test('the mail window\'s buttons: ids, slots and icons; Ask counts the notes', async () => {
   const b = await signedIn({ jira: withFrom({ openIssueError: 'refused' }) })
   const o = await openWin(b, ID.mention, OWNER, READER)
   assert.deepEqual(o.spec.buttons, [
@@ -493,12 +494,6 @@ test('the mail window\'s buttons: ids, slots and icons; Ask counts the notes; �
   await notes.remove('n2')
   await until(() => ask() === 'Ask')
   assert.deepEqual(o.buttons.map((x) => x.id), ['issue', 'ask', 'open-gmail', 'more'])
-  // ⋯ opens the menu in the clicking view's copies only.
-  o.click('more', READER)
-  assert.deepEqual(ownMessages(o, 'c-read', 'menu'), [{ type: 'menu' }])
-  assert.deepEqual(ownMessages(o, 'c-owner', 'menu'), [])
-  o.click('more', { view: 'web:9', access: 'owner' })
-  assert.deepEqual(ownMessages(o, 'c-owner', 'menu'), [])
   await b.h.stop()
 })
 

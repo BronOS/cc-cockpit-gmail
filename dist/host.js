@@ -1017,7 +1017,7 @@ function start(ctx, io = {}) {
         if (url) void openFor(url, from)
       })
       handle.onButton('ask', (from) => openDrawer(win, from))
-      handle.onButton('more', (from) => toView(win, from, { type: 'menu' }))
+      handle.onButton('more', (from) => openMenu(win, from))
       handle.onButton('issue', (from) => void swapToIssue(win, from).catch((e) => ctx.log.warn(`issue ${win.key}: ${e && e.message ? e.message : e}`)))
     }
     // Discuss with Claude (core's header): the mail as text once it is read, else what the feed knows of it.
@@ -1031,18 +1031,18 @@ function start(ctx, io = {}) {
   }
 
   /**
-   * The Ask button: the drawer of the clicking view, toggled, on its last tab (the kit's `page.drawer`); a read guest
-   * has no Ask, so its drawer opens on Notes (read only).
+   * The Ask button: the drawer of the clicking view, toggled, on its last tab (the kit's `page.drawer`). Read guests
+   * get no header buttons (core strips them for a read view): their page draws its own Notes toggle.
    */
   function openDrawer(win, from) {
-    if (win.ended || typeof win.page.drawer !== 'function') return
-    win.page.drawer(from, writer(from) ? { toggle: true } : { toggle: true, tab: 'notes' })
+    if (win.ended || !writer(from) || typeof win.page.drawer !== 'function') return
+    win.page.drawer(from, { toggle: true })
   }
 
-  /** A message to the copies of the view that clicked (⋯ opens that view's menu, never another screen's). */
-  function toView(win, from, message) {
-    if (win.ended || !from || typeof from !== 'object' || typeof from.view !== 'string') return
-    for (const c of win.page.copies()) if (c.from && c.from.view === from.view) win.page.post(c.copy, message)
+  /** ⋯: the menu of the clicking view's copies only, never another screen's (the kit's `page.toView`). */
+  function openMenu(win, from) {
+    if (win.ended || !writer(from) || typeof win.page.toView !== 'function') return
+    win.page.toView(from, { type: 'menu' })
   }
 
   /** The Ask button's count ("Ask · 2 notes"): the window's notes, listed again after every change. */
