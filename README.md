@@ -12,12 +12,12 @@ function that can do nothing else. Since 0.3.0 it asks Google for `gmail.modify`
 - **Triage**: each lane is sorted by priority (urgent, action, fyi, noise), then the newest
   message. Alert groups are noise by the plugin's own hint; the rest is judged by Jev through
   jev-triage.
-- **The mail window** (0.8.0): click a row and the thread opens in Gmail's own window, in every view
-  of the project (your desktop, your browsers, and guests you let see Gmail). **Reader | Original**
-  switches between the clean reading layout and the mail as its sender designed it; **Details · Ask**
-  on the side hold the mail's details and a chat with Claude about it; select text to add a note, and
-  **Discuss with Claude** in the toolbar sends the mail to the Claude tab you are looking at (see
-  "The thread view").
+- **The mail window** (0.10.0): click a row and the thread opens in Gmail's own window, in every view
+  of the project (your desktop, your browsers, and guests you let see Gmail): one column with the mail
+  first. **Ask** opens a drawer with a chat with Claude about the mail and your notes; select text to
+  ask about it, note it or discuss it; **⋯** switches between Simple text and the mail as its sender
+  designed it (remembered per sender); **Discuss with Claude** sends the mail to a Claude tab. With the
+  Jira plugin, a Jira mail opens as its issue (see "The thread view" and "Jira mail").
 - **Mail reading layout** (0.6.0): the subject, then each message with its sender, recipients and
   time in one header, the text in a 760 px reading column, the sender's footer folded away, and remote
   pictures only when you ask (see "Remote images").
@@ -220,37 +220,51 @@ prompt shows when Google refuses the first change for the scope (the Gmail box w
 ## The thread view
 
 Opening a thread opens its window at once (titled with the row's subject), then reads the thread fresh
-from Gmail (`format=full`) and shows every message oldest first. A second click on the same row brings
-its window to the front. The window has **Open in Gmail ↗** in its toolbar and **Discuss with Claude**
-(core's: the mail as text goes to the Claude tab you are looking at). The side column has **Details**
-(from, to, cc, the dates, the labels, the message count, the Gmail link) and **Ask** (core's chat about
-the mail; the owner and write guests). Notes (select text, then **Note**) and the note for Claude are
-core's too, kept under the key `gmail:<thread id>`, and shown in every view.
+from Gmail (`format=full`). A second click on the same row brings its window to the front. A Jira mail opens
+as its issue in the Jira plugin instead (see "Jira mail").
 
-When that read fails (no network, a Gmail error), the window shows the error with a **Try again**
+The window's header (the app draws it): **Discuss with Claude ▾** (the mail as text to a new Claude tab, or
+▾ to one that is open), **Ask** (opens the drawer; it says how many notes the mail has: "Ask · 2 notes"),
+then on the right ✓ **Mark read** (closes the window) or ◉ **Mark unread**, ↗ **Open in Gmail** and **⋯**.
+
+The mail sits in one column of at most 720 px: the subject, then the newest message in full under its
+sender line (initials, name, address, the time, Unread while it is unread). Click **to you, … ▾** for the
+details: from, to, cc, the dates, the labels, the message count and the Gmail link. Earlier messages of a
+thread are one line each (who, the start of the text, when); click one to read it in place. Quoted
+history and the sender's footer stay folded.
+
+**The drawer** (closed until you ask): **Ask** is core's chat about the mail (you and write guests);
+**Notes** lists the notes on the mail and the note for Claude. Notes are core's, kept under the key
+`gmail:<thread id>` and shown in every view.
+
+**Selecting text** in the mail offers **Ask about this** (the drawer opens on Ask with your selection
+quoted; Claude gets the whole mail), **Note** (a box at the selection; the noted text stays highlighted,
+and clicking a note in Notes scrolls to it) and **Discuss** (the selection becomes a note unless one
+already covers it, then Discuss with Claude opens on a new session).
+
+**⋯** holds "Show mail from &lt;address&gt;": **As the sender designed it** or **Simple text** (your choice is
+remembered for that sender, app-wide, at most 500 senders; a guest's switch changes only that guest's
+window), and the pictures' **Show images** and **Always show from &lt;address&gt;** while some wait.
+
+A read guest's window has no header buttons: its page has its own **Notes** (read only) and **⋯** (the view
+switch, for that window only).
+
+When the read fails (no network, a Gmail error), the window shows the error with a **Try again**
 button (yours only; a guest sees "This mail could not be loaded."), which reads the thread again in the
 same window. A mail that was never shown to you is not marked read: with `markReadOnOpen` on, the
-thread is marked read once your own copy of the window has the mail, never because a guest looked.
+thread is marked read once your own copy of the window has the mail (or, for a Jira mail, once the Jira
+window is up), never because a guest looked.
 
-The mail layout: the subject first, then each message
-under a header of its own: the sender's initials, the name and address, "to …" (and "cc …") on the
-next line, and the time on the right ("Today 09:09") with an Unread chip under it. The text sits in
-a column of at most 760 px; a lone "View …" or "Open …" link is drawn as a button, other links stay
-calm. The details are in the side column's Details tab.
-
-**Reader | Original** (0.6.0). A mail with an HTML part opens in
-the **Original** view: each message as its sender designed it, on a white page under the same
-header, with its layout tables, `<style>` blocks and inline styles. It is built by the plugin's
-original-mode sanitizer (scripts, frames, forms, meta refresh, `<link>`, `<base>`, event attributes
-and `javascript:` links go; CSS keeps no `url()` but pictures already in the mail, no `@import`, no
-`position: fixed`), and the window shows it in the overlay kit's sandboxed frame that runs no script
-and may load only the pictures the plugin hands it. **Reader** is the reading layout described above
-(footer folded, quoted history folded); its links open in your browser (only links that are in the
-mail). Notes and Ask about a selection work on the Reader text. Your switch is remembered for the
-sender's address, app-wide (at most 500 senders); a guest's switch changes only that guest's view and
-is not kept. A sender you never switched opens in the `defaultView` setting. A mail falls back to
-Reader when it has no HTML part, its CSS is over 200,000 characters, or all the originals of a thread
-pass 2 MB.
+**Simple text and As the sender designed it** (0.6.0 as Reader and Original). A mail with an HTML part opens
+as its sender designed it: each message on a white page under the same header, with its layout tables,
+`<style>` blocks and inline styles. It is built by the plugin's original-mode sanitizer (scripts, frames,
+forms, meta refresh, `<link>`, `<base>`, event attributes and `javascript:` links go; CSS keeps no `url()`
+but pictures already in the mail, no `@import`, no `position: fixed`), and the window shows it in the
+overlay kit's sandboxed frame that runs no script and may load only the pictures the plugin hands it.
+**Simple text** is the reading layout (footer folded, quoted history folded, a reading face); its links open
+in your browser (only links that are in the mail). Selecting text works in Simple text only. A sender you
+never switched opens in the `defaultView` setting. A mail falls back to Simple text when it has no HTML part,
+its CSS is over 200,000 characters, or all the originals of a thread pass 2 MB.
 
 The page is built by the plugin from the mail's HTML with its own sanitizer, never shown as the
 sender wrote it: only plain formatting tags are kept (paragraphs, lists, tables of data, links,
@@ -288,17 +302,16 @@ messages give way, with a line saying how many.
 ## Remote images
 
 A picture a mail loads from the web tells its sender that you opened the mail, when and from where
-(its address is often unique to you). So by default (Remote images: Ask) nothing is fetched: the
-mail says "N remote images are not shown (senders can track when you open mail)", with **Show
-images** (this mail, for the rest of the run) and **Always show from &lt;sender&gt;** (puts the
-address on the always-show list and shows this mail's pictures now). The pictures then fill their
+(its address is often unique to you). So by default (Remote images: Ask) nothing is fetched: one
+quiet line under the mail says "N pictures hidden", with **Show** (this mail, for the rest of the run)
+and **Always from this sender** (puts the address on the always-show list and shows this mail's pictures
+now); the ⋯ menu has them too. The pictures then fill their
 placeholders in the open mail, in every view of the window.
 
 Who may press them is decided by the plugin from the access the app gave the window's copy, never by
 the page: **Show images** for you and write guests (a write guest's press shows them in this window
 only); **Always show** for you only (it changes your app-wide list); a read guest gets neither and
-sees the pictures once someone else showed them. The same holds for the remembered Original | Reader
-switch (yours only).
+sees the pictures once someone else showed them. The same holds for the remembered view (yours only).
 
 The plugin fetches the pictures itself, never the page, and hands them to the window as it does
 the mail's own pictures. Every request:
@@ -347,12 +360,14 @@ talks to Jira itself, and nothing needs setting up in the Gmail plugin.
   (at most 10 issues a poll, cached for 10 minutes, asked again when a newer mail about the issue
   arrives); a poll waits at most 4 s for those answers, and a row whose answer comes later is
   judged again then.
-- **The mail window** (0.8.0): Gmail never draws the issue itself. The window of a Jira mail tells
-  its listeners the issue key (`announce({ kind: 'mail', refs: [KEY] })`: the key only, never the mail),
-  and the Jira plugin shows the issue as its own part beside the mail (cc-cockpit 0.28.0 or later with
-  a Jira plugin that has parts). On an app without parts the window shows a **Linked issue ABC-123**
-  chip instead: your click opens the issue in the Jira plugin's own window (Jira 0.9.0 or later), else
-  its page in your browser; a guest sees the chip but cannot click it.
+- **Opening a Jira mail** (0.10.0, with a Jira plugin that takes it): a Jira mail is a pointer to the
+  issue, so clicking it opens the issue in the Jira plugin's window, with a line on what the mail was
+  about ("Ann Smith commented"). That window gets **The mail** (back to the mail window, which closes the
+  issue) and ✓ / ◉ for the mail; the mail window of a Jira mail has **Issue ABC-123** (back to the issue).
+  Which mail: one from Jira whose subject (or its snippet's link) names the issue; a mail that names it
+  only in its text opens the mail window with **Issue ABC-123**. With an older Jira plugin, or when Jira
+  refuses or does not answer within 5 s, the mail window opens. Gmail never draws the issue itself, and
+  only the key and that one line go to the Jira plugin, never the mail.
 
 ## Inbox
 
@@ -433,8 +448,9 @@ ccc gmail help
   is kept in the plugin's storage for this project, a file only your user can read: Google does not
   treat a Desktop app client's secret as confidential (an installed app cannot keep one), and kept
   there it survives a reinstall. A client secret entered in the settings stays in the keychain.
-- With the Jira plugin: issue keys go to it (on this machine) for their status, and a mail window
-  announces the key of its issue (the key only, never the mail); the Jira plugin shows the issue itself.
+- With the Jira plugin: issue keys go to it (on this machine) for their status; opening a Jira mail hands it
+  the key, the thread id and one line on what the mail was about (never the mail); the Jira plugin shows the
+  issue itself.
 - With `triageText: full` (the default) the sender, recipients, subject and Gmail's snippets (the
   short preview Gmail shows in its list) of the newest message and up to 3 earlier ones of the
   threads in the shown lanes, never the full bodies, go to

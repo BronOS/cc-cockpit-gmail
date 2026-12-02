@@ -20,6 +20,10 @@ for the layout and the buttons; 0.8.0 replaces the reviewer and the Jira card.
 (`panels/thread.html`) on the vendored overlay kit: Reader | Original, Details · Ask, core's notes,
 Discuss and Ask, every click decided by the copy's access, and Jira mail announced by its issue key for
 the Jira plugin's own part (section "The mail window"). Notes, Ask and parts need cc-cockpit 0.28.0.
+0.10.0 (2026-12-02, from a mock-up Oleg approved): one column with the mail first, core's header (Ask with the
+note count, ✓ / ◉, ↗, ⋯ as icons), Ask and Notes in the kit's drawer, the selection menu's Ask about this, Note and
+Discuss, the remembered view in a ⋯ menu (Simple text / As the sender designed it), and a Jira mail opened as its
+issue in the Jira plugin with "The mail" to swap back; no more parts (section "The mail window", "Jira mail").
 
 Prior art (port its decisions, not its user-specific text): the old cockpit's mail connector
 `~/Projects/claude-config/cockpit/connectors/mail.py` and `lib/convs.py` (queries, alert
@@ -141,73 +145,82 @@ seen state is needed.
 ## Panel
 
 Rows as Jira's: a triage dot, sender, subject (bold when unread), snippet on a second line, age.
-Click / Enter opens the thread; hover buttons ↗ (the thread in Gmail: `https://mail.google.com/mail/?authuser=<address>#all/<threadId>`; `u/<address>/` gives a 404 in a browser not signed in to that account
+Click / Enter opens the thread; hover buttons ↗ (the thread in Gmail: `https://mail.google.com/mail/?authuser=&lt;address&gt;#all/<threadId>`; `u/&lt;address&gt;/` gives a 404 in a browser not signed in to that account
 via `ctx.openExternal`), Mark read / Mark unread (0.3.0, section "Read state"), the triage verdict button ("action ▾", as Jira 0.4.0), Discuss, New.
 Header: title bar meta (last poll · address) and ↻. Not signed in: the panel shows what is missing
 (client id / secret) or the Sign in button, with a link to the README section.
 
-## The mail window (0.8.0: Gmail's own overlay on the overlay kit)
+## The mail window (0.10.0: one column, the mail first)
 
-Until 0.6.x a thread went to the cc-cockpit Reviewer (`annotate`, its `features()`, its service events).
-0.8.0 drops it (no `reviewer` in `services.uses`): a thread opens in Gmail's own html overlay,
-`panels/thread.html`, built on the vendored overlay kit (`vendor/cc-kit`, 0.1.2, pinned by
-`test/kit-pin.test.js` and `SHA256SUMS`). Code: the host's mail window section (`showWindow`,
-`startWindow`, `loadWindow`, `projectFor`, `onWindowMessage`), `panels/thread.js`, the kit's
-`host/shared-page.js` (`makePage`) and `dist/cc-kit.js` (the page side). Manifest:
-`overlays: { perView: true }`, `guests: { aware: true }`. Needs cc-cockpit 0.27.0 for a copy per view
-and 0.28.0 for notes, Ask and parts (an older app ignores what it lacks, below).
+Until 0.6.x a thread went to the cc-cockpit Reviewer; since 0.8.0 it opens in Gmail's own html overlay,
+`panels/thread.html`, built on the vendored overlay kit (`vendor/cc-kit`, pinned by `test/kit-pin.test.js` and
+`SHA256SUMS`). 0.10.0 redraws it after Oleg's verdict on 0.9.0 ("not possible to use"): four layers of chrome
+around a narrow strip of mail became core's header and one column of mail. Code: the host's mail window section
+(`openThread`, `openAsIssue`, `showWindow`, `startWindow`, `loadWindow`, `projectFor`, `overlayButtons`),
+`panels/threadlogic.js` (the page's decisions, node-tested), `panels/thread.js`, the kit's `host/shared-page.js`
+(`makePage`, `page.drawer`, `page.toView`) and `dist/cc-kit.js`. Manifest: `overlays: { perView: true }`,
+`guests: { aware: true }`.
 
-- **One window per thread, one copy per view.** `ctx.overlay.start({ kind: 'html', file:
-  'panels/thread.html', title, size: 'large', type, notes: { key }, buttons: [Open in Gmail ↗] })`: the
-  app loads one copy of the page in every view of the project (the owner's desktop and browsers, the
-  guests Gmail is shown to). Its key is `gmail:<thread>` (`gmail:alert:<hash>` for an alert group);
-  a second open of the same row focuses the open window. It opens before the thread is read (titled
-  with the row's subject, an overlay cannot be retitled) and shows Loading…; main's refusal (3 open,
-  10 a minute) is a panel notice. `type` is `inbox-item` (Inbox's and the overlay buttons' key).
-- **`makePage`** (the kit's host side) greets each copy with the access main gave it (`from.access`:
-  `owner`, `write`, `read`; never the page's word) and its first side tab (Ask for a write guest,
-  the owner's last used tab, kept by the kit in `ctx.appStorage`, else Ask; Details for a read guest),
-  then sends the mail as `projectFor(state, from)` makes it for that copy (in chunks when it is over
-  the page message cap), replays it to a copy that connects later, opens a link click only when it is
-  an http(s) URL of the mail or its details column (in the clicking view's browser), and runs Try
-  again for the owner only.
-- **Holder mode**: an app before overlays in every view (no `onConnect` on the handle) names no copy
-  and no access, so the kit's holder mode is one page with read access (fail closed): no Show images,
-  no chip action, no Try again, never marked read on open; the mail, its links and Discuss with
-  Claude still work.
-- **The page** (`thread.js`, never `innerHTML`): Reader is the host's clean document through the
-  kit's renderer (`renderDocument`: an inert parse, its allow-list walk, fresh elements); Original is
-  each message in the kit's sandboxed frame (`mountOriginal`), made on first show (section "Original
-  view"). The toolbar: Reader | Original (a mail with an original), the linked-issue chip (section
-  "Jira mail") and Discuss with Claude. Under the mail: the note for Claude and the notes. The side
-  column: Details (the details column, every copy) and Ask (owner and write guests). Selecting text
-  offers Note and Ask about this (owner and write guests), in Reader only: Original's frame is sealed from the
-  page (no script, an opaque origin), so a selection there never reaches the menu, and Original shows "To add a
-  note or ask about a selection, switch to Reader." when Reader offers the menu (0.8.1; Oleg, 2026-11-26: a hint
-  now, a selection in Original is its own design, `docs/backlog/selection-in-original.md`).
-- **Notes**: core's, kept under the overlay's `notes: { key }` (the window key), shown in every view,
-  written by the owner and write guests (cc-cockpit 0.28.0; an older app ignores the key and the page
-  goes without them).
-- **Discuss with Claude**: core's toolbar; `handle.onDiscuss` answers `discussPrompt` (subject,
-  sender, the readable text) once the thread is read, before that the feed's subject, sender and
-  snippet.
-- **Ask**: core's chat (cc-cockpit 0.28.0); `handle.onAsk(from)` answers the mail's readable text for
-  the owner and write guests only (core already refuses a read guest; so does the host). Continuing a
-  chat in a Claude tab is the owner's (`canContinue`).
-- **Who may do what** (S10), decided on the host by the copy's `from.access`, never by what the page
-  drew: Show images (this mail) for the owner and write guests; Always show from the sender and the
-  remembered Original | Reader switch for the owner only; the linked-issue chip's click for the owner
-  only. A missing or malformed `from` refuses (`makePage` drops a message without one; the host
-  checks again). `projectFor` leaves out of a copy's state what it may not use (`images.show`,
-  `images.always`, `chip.canOpen`, `keepView`), which only keeps a guest's page from drawing it.
-- **A failed read**: the window shows the error with **Try again** (the owner's; a guest sees "This
-  mail could not be loaded."), which reads the thread again in the same window; the panel's notice
-  says why.
-- **markReadOnOpen** applies once an owner's copy has the mail (`seenOnOpen`, once a window), never
-  because a guest looked.
-- **Toolbar buttons**: Open in Gmail ↗ (the thread, or an alert group's search, in the clicking view's
-  browser); on an app with `ctx.overlay.buttons`, Mark read / Mark unread for the window of one of our
-  own threads still in the feed (the app's `opener` must be this plugin, never the overlay's data).
+- **One window per thread, one copy per view.** `ctx.overlay.start({ kind: 'html', file: 'panels/thread.html',
+  title, size: 'large', type, notes: { key }, buttons })`: one copy of the page in every view of the project (the
+  owner's desktop and browsers, the guests Gmail is shown to). Its key is `gmail:<thread>` (`gmail:alert:<hash>`
+  for an alert group); a second open of the same row focuses it. It opens before the thread is read (titled with
+  the row's subject: an overlay cannot be retitled) and shows Loading…; main's refusal (3 open, 10 a minute) is a
+  panel notice. `type` is `inbox-item` (Inbox's and the item buttons' key). A Jira mail opens as its issue instead
+  (section "Jira mail").
+- **The header is core's.** Left to right: the title, "Issue KEY" (`slot: 'start'`, a Jira mail only), Discuss
+  with Claude ▾ (core's), **Ask** (its label counts the notes: "Ask · 2 notes", kept current from
+  `ctx.notes(key).onChange`), the other plugins' labelled type buttons (Inbox's Done), a divider, then the icons
+  ✓ Mark read / ◉ Mark unread (our type buttons, `slot: 'icon'`), ↗ Open in Gmail and ⋯ (our opener buttons,
+  `slot: 'icon'`), ✕. `check` and `open-external` are core icon names; `icons/mark-unread.svg` and
+  `icons/more.svg` are ours (an older app refuses an unknown core name, and then the whole `start`). An older app
+  ignores `slot` and shows the labels in its own order. Ask toggles the clicking view's drawer
+  (`page.drawer(from, { toggle: true })`, on the last tab chosen); ⋯ posts `{ type: 'menu' }` to that view's
+  copies (`page.toView`). Core gives a read view no header buttons at all.
+- **`makePage`** greets each copy with the access main gave it (`from.access`: `owner`, `write`, `read`; never the
+  page's word) and its first drawer tab, then sends the mail as `projectFor(state, from)` makes it for that copy
+  (in chunks past the page message cap), replays it to a copy that connects later, opens a link click only when it
+  is an http(s) URL of the mail or its details (in the clicking view's browser), and runs Try again for the owner.
+- **Holder mode**: an app before overlays in every view names no copy and no access, so the kit's holder mode is
+  one page with read access (fail closed): no Show images, no Try again, never marked read on open.
+- **The page** (`thread.js`, never `innerHTML`): one column, at most 720 px, centred. The subject is the page's
+  heading; the newest message is in full under its sender line (initials, name, address, the time and an Unread
+  chip that follows Mark read / unread while the window is open: `{ type: 'read', unread }`); its "to …" line opens
+  the details (From, To, Cc, Date, Labels, the message count, the Gmail link) as a popover. Earlier messages are one
+  line each (avatar, name, the start of the text, time) that opens in place (`<details>` in the document). Quoted
+  history and the sender's footer stay folded. Pictures that wait are one quiet line under the mail ("4 pictures
+  hidden · Show · Always from this sender"), the same rules as "Remote images".
+- **The ⋯ menu**: "Show mail from &lt;address&gt;": As the sender designed it / Simple text (the per-sender memory; a
+  toast says it is remembered, or that a guest's switch is this window only), Show images, Always show from
+  &lt;address&gt;, each only as the copy may and only where it applies (no view items on a mail with no original). Simple
+  text is the reading layout below; As the sender designed it is section "Original view".
+- **The drawer** (the kit's side tabs in drawer mode: closed at open, 380 px over the right edge, the mail does not
+  reflow): **Ask** (core's chat about the mail; owner and write guests) and **Notes** (core's, under the overlay's
+  `notes: { key }`, every view; the note for Claude at its foot). Its open state is per window, never remembered.
+- **Selection** (Simple text only; the sender's design is a sealed frame, so the page shows "To add a note or ask
+  about a selection, switch to Simple text (⋯)."): the kit's menu offers **Ask about this** (the drawer on Ask with
+  the quote; Claude gets the whole mail and the quote), **Note** (a box at the selection; the noted text is
+  highlighted) and **Discuss** (adds the selection as a note unless one already covers it, then core's Discuss
+  popover on New session), for owner and write guests.
+- **A read guest's copy** has no header buttons, so its page draws a **Notes** toggle (the drawer on Notes, read
+  only) and its own ⋯ when that has anything for it (its own view switch, not kept). It never gets Show images,
+  Always show, the remembered view or Mark read.
+- **Who may do what**, decided on the host by the copy's `from.access`, never by what the page drew: Show images
+  (this mail) for the owner and write guests; Always show from the sender and the remembered view for the owner
+  only; Ask and ⋯ act for owner and write copies. A missing or malformed `from` refuses. `projectFor` leaves out of
+  a copy's state what it may not use (`images.show`, `images.always`, `keepView`).
+- **Discuss with Claude**: core's header; `handle.onDiscuss` answers `discussPrompt` (subject, sender, the readable
+  text) once the thread is read, before that the feed's subject, sender and snippet. **Ask**: `handle.onAsk(from)`
+  answers the mail's readable text for the owner and write guests only.
+- **A failed read**: the window shows the error with **Try again** (the owner's; a guest sees "This mail could not
+  be loaded."); the panel's notice says why.
+- **markReadOnOpen** applies once an owner's copy has the mail (`seenOnOpen`, once a window), never because a
+  guest looked; for a Jira mail opened as its issue, once Jira's window is up.
+- **Item buttons** (on an app with `ctx.overlay.buttons`): Mark read / Mark unread for an `inbox-item` overlay of
+  one of our own threads still in the feed, when its opener (the app's `opener`, never the overlay's data) is this
+  plugin, or the project's picked `jira` provider for an id we handed it this run (section "Jira mail"). Mark read
+  closes the window unless Inbox asked to keep it (the window's `closeOnAction: false`; for a Jira window, the
+  kept flag of the hand-over).
 
 ### The mail document
 
@@ -218,8 +231,10 @@ and 0.28.0 for notes, Ask and parts (an older app ignores what it lacks, below).
   images are tracking pixels; a link until 0.6.0, which let one click load it outside the rules
   below), else `text/plain` as paragraphs. Quoted history (`gmail_quote`, `blockquote type=cite`)
   folded into `<details>`. The kit's renderer sanitizes again (a second wall).
-- The mail layout (0.6.0, `document.js` `messageCard` with `o.mail`; the window always uses it): `<h1>`
-  subject, the images bar, then per message a `mail-head` (initials avatar, name and address, "to … ·
+- The mail layout (0.6.0, `document.js` `messageCard` with `o.mail`; the window always uses it, folded since 0.10.0:
+  `o.fold`, the earlier messages as `<details class="mail-msg">` lines, the newest one's Unread chip and "to …" as the
+  parts `unread` and `recipients` the page shows, hides or opens; the text never changes, so notes keep their
+  anchors): `<h1>` subject, the images bar (hidden by the page, which draws its one line), then per message a `mail-head` (initials avatar, name and address, "to … ·
   cc …", "Today HH:MM" and an Unread chip) and the `mail-body`, with the `mail-*` classes the kit's
   renderer keeps. A lone call-to-action link ("View …", "Open …") gets `mail-cta`. A thread of
   several mails opens at its newest one, a single mail at its top. Gmail draws no Jira issue (0.8.0:
@@ -243,8 +258,8 @@ and 0.28.0 for notes, Ask and parts (an older app ignores what it lacks, below).
 - Size: at most 2,000,000 bytes of html (the oldest messages give way, with a line saying how many)
   and 90,000 characters of details column, the 0.6.0 caps kept for the same reason.
 - Other attachments listed (name, size) with no download in v1.
-- The details column (the Details tab): from, to, cc, date, labels, the thread's message count, the
-  Gmail link.
+- The details (`aside`, the popover of the "to …" line): from, to, cc, date, labels, the thread's message
+  count, the Gmail link.
 - Discuss / New session (the panel's row buttons) send a prompt `About the mail "<subject>" from
   <sender>` + readable text; so does the window's Discuss with Claude.
 
@@ -302,7 +317,7 @@ host's `startRemote`, `showImages` and `showPictures`, `thread.js` (the buttons)
 - **Buttons**: the document's bar is text only (`images: { actions: false }`); the page hides it
   (never removes it, so the notes' anchors are the same in every copy) and draws its text with the
   buttons its copy may use, outside the document: Show images (`images.show`) and Always show from
-  <address> (`images.always`, the newest sender whose pictures wait). A click posts `showImages` or
+  &lt;address&gt; (`images.always`, the newest sender whose pictures wait). A click posts `showImages` or
   `alwaysShow`; the host acts only for a writer's or the owner's `from` (section "The mail window")
   on an open window, which holds the URLs not loaded and the room left (`win.remote`). Always show
   puts the sender on the list first. The pictures go to every copy, one `{ type: 'asset', id, dataUrl
@@ -350,18 +365,25 @@ ported, its text and the user's site and name not).
   one older than the newest mail. At most 10 started a round (Jira allows 30 a minute), at most 300
   kept. A round waits at most 4 s; a lookup that lands later triggers one more classify, where only
   the changed items go to triage.
-- The mail window (0.8.0, D13): Gmail never draws the issue (no `document()`, no card, no details
-  rows, no `addSources`). `jiraIssueOf` finds the thread's key as above (not for an alert group) and
-  its page `<site>/browse/KEY`; only the key leaves the plugin. On an app with parts
-  (`handle.announce` and `ctx.overlay.part`, cc-cockpit 0.28.0) the window announces `{ kind: 'mail',
-  refs: [KEY] }` (issue keys only, never the mail's text, since every listener of the window hears it;
-  at most 20 refs of at most 200 characters), and the Jira plugin may draw its own part beside the
-  mail. On an app without parts the toolbar has a "Linked issue KEY" chip: a button in the owner's
-  copy (`chip.canOpen`), plain text in a guest's. A click posts `openIssue`; the host acts only for
-  the owner's `from` and the key this window found, never one the page names: the `jira` service's
-  `openIssue(key)` (its own window; raced against 5 s; an optional method, the service stays major 1),
-  else, for a Jira plugin before 0.9.0 (no `openIssue`), the issue's page in the browser of the clicking view (`ctx.openExternal(url, {
-  view })`). Any other failure of `openIssue` is a panel notice.
+- Opening a Jira mail (0.10.0): a Jira mail you open from a row (the panel or Inbox) is a pointer to the issue, so
+  it opens the Jira plugin's issue window, not the mail window. Decided from the row alone, read or unread, triage
+  on or off (`mailIssue`; `jiraFacts` is triage's and looks at unread mail only): a message from Jira, and a key in
+  the row's subject, else in the newest Jira message's subject, else in its snippet's site link. A key only in a
+  body opens the mail window. Gmail calls `openIssue(key, { from: { source: 'bronos.gmail', id, why, at } })` only
+  when `site()` says `openFrom: true` (a Jira that shows the banner; an older Jira's openIssue ignores `from`).
+  `why` is one line made from the newest Jira message: the sender's name without " (Jira)" and a verb from its
+  snippet ("commented", "mentioned you", "created", "moved"), else the subject, else "Mail about KEY", at most 120
+  characters (Jira refuses more); `at` is that message's time. An older Jira, a refusal or no answer in 5 s opens
+  the mail window, with "Issue KEY" in the header (a late Jira window after the timeout is accepted).
+- The hand-over: Gmail keeps the ids it handed to `openIssue` this run (`handed`: id -> `{ keep, key, why, at }`,
+  at most 500, `keep` being Inbox's keep-open). On an `inbox-item` overlay its item buttons appear only when the
+  app's `opener` is the project's picked `jira` provider (`ctx.services.provider('jira')`, asked on every call) and
+  the id is in `handed`, never on the overlay's data alone. There: ✓ / ◉ as on the mail window, and **The mail**
+  (`slot: 'start'`), which opens the mail window (never through `openIssue`), then returns `{ close: true }`.
+- The mail window of a Jira mail has **Issue KEY** (`slot: 'start'`): `openIssue` with the same `from`, then this
+  window closes; a refused open keeps it (a panel notice says why). A Jira without `openIssue`: the issue's page in
+  the clicking view's browser, and the window stays. The swaps are the owner's and write guests' (a read view has
+  no header buttons). Gmail never draws the issue (no `document()`, no `addSources`) and announces nothing.
 - `ccc gmail status` has a `jira` line (on / off).
 
 ## Read state (0.3.0: mark read / mark unread)

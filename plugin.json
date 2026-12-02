@@ -1,10 +1,10 @@
 {
   "id": "bronos.gmail",
   "name": "Gmail",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "api": 1,
   "main": "dist/host.js",
-  "description": "Your Gmail in lanes (Unread, Alerts, Read), Grafana alerts grouped, sorted by Jev triage, mark read / unread. A thread opens in its own window in every view: Reader or Original, remote pictures only when you ask (through an optional proxy), notes, Ask and Discuss with Claude, and the linked Jira issue beside Jira mail (with bronos.jira). It only ever changes the read state: it never archives, labels, trashes or sends.",
+  "description": "Your Gmail in lanes (Unread, Alerts, Read), Grafana alerts grouped, sorted by Jev triage, mark read / unread. A thread opens in its own window in every view: one column with the mail first, Simple text or as the sender designed it (remembered per sender), remote pictures only when you ask (through an optional proxy), notes, Ask and Discuss with Claude in a drawer. With bronos.jira, a Jira mail opens as its issue in the Jira plugin, and The mail swaps back. It only ever changes the read state: it never archives, labels, trashes or sends.",
   "author": "Oleg Bronzov",
   "license": "MIT",
   "contributes": {
@@ -24,7 +24,7 @@
           "remoteImages": {
             "type": "string",
             "title": "Remote images",
-            "description": "Pictures a mail loads from the web tell its sender that you opened it. Ask: they are placeholders, and a bar under the subject offers Show images (this mail) and Always show from the sender (the list below this form). Always: every mail's pictures are loaded when it opens. The plugin fetches them, never the page: no cookies, public addresses only, png, jpeg, gif and webp only.",
+            "description": "Pictures a mail loads from the web tell its sender that you opened it. Ask: they are placeholders, and a line under the mail offers Show (this mail) and Always from this sender (the list below this form). Always: every mail's pictures are loaded when it opens. The plugin fetches them, never the page: no cookies, public addresses only, png, jpeg, gif and webp only.",
             "oneOf": [
               { "const": "ask", "title": "Ask (default)" },
               { "const": "always", "title": "Always show" }
@@ -34,10 +34,10 @@
           "defaultView": {
             "type": "string",
             "title": "Mail opens in",
-            "description": "Original: the mail as its sender made it (its layout, colours and styles), in a frame that runs no script and loads nothing from the web. Reader: a clean reading layout, where notes go on the text. Each mail has an Original | Reader switch; your last choice for a sender is remembered and wins over this. A mail with no HTML, or one too large to show as made, opens in Reader.",
+            "description": "As the sender designed it: the mail's own layout, colours and styles, in a frame that runs no script and loads nothing from the web. Simple text: a clean reading layout, where notes go on the text. The window's ⋯ menu switches a mail; your last choice for a sender is remembered and wins over this. A mail with no HTML, or one too large to show as made, opens in Simple text.",
             "oneOf": [
-              { "const": "original", "title": "Original (default)" },
-              { "const": "reader", "title": "Reader" }
+              { "const": "original", "title": "As the sender designed it (default)" },
+              { "const": "reader", "title": "Simple text" }
             ],
             "default": "original"
           },
