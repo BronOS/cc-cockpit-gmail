@@ -15,7 +15,8 @@ const KIT_VERSION = '0.2.0'
 test('the vendored kit\'s bytes match its SHA256SUMS, and it is the pinned version', () => {
   const lines = fs.readFileSync(path.join(KIT, 'SHA256SUMS'), 'utf8').trim().split('\n')
   const names = lines.map((l) => l.split('  ')[1]).sort()
-  assert.deepEqual(names, ['VERSION', 'dist/cc-kit.css', 'dist/cc-kit.js', 'host/shared-page.js'])
+  // cc-kit-frame.js is the Original frame's measuring script: the kit loads it from beside cc-kit.js, so it ships too.
+  assert.deepEqual(names, ['VERSION', 'dist/cc-kit-frame.js', 'dist/cc-kit.css', 'dist/cc-kit.js', 'host/shared-page.js'])
   for (const line of lines) {
     const [sum, name] = line.split('  ')
     assert.equal(crypto.createHash('sha256').update(fs.readFileSync(path.join(KIT, name))).digest('hex'), sum, name)
