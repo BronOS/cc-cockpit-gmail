@@ -230,7 +230,9 @@ function showView(v) {
     if (!slot) continue
     if (v === 'original' && !win.originals.has(id)) {
       const frame = ccKit.mountOriginal(slot, { html, assets: (a) => win.assets.get(a) || (win.hidden.has(a) ? HIDDEN_PICTURE : null), title: 'As the sender designed it' })
-      // The kit's frame is 70vh; a short mail gets about its own height (threadlogic's originalHeight).
+      // The kit's frame takes the mail's measured height (its own script, cc-kit-frame.js beside cc-kit.js) once the
+      // first one comes; until then, or with no script, about its own height (threadlogic's originalHeight), at most
+      // 70vh. The kit's measured height replaces this style.
       if (frame.frame) frame.frame.style.height = `min(70vh, ${originalHeight(html)}px)`
       mounted.push(frame)
       win.originals.set(id, frame)

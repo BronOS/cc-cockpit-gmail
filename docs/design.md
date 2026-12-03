@@ -190,9 +190,11 @@ around a narrow strip of mail became core's header and one column of mail. Code:
   one page with read access (fail closed): no Show images, no Try again, never marked read on open.
 - **The page** (`thread.js`, never `innerHTML`): one column, at most 720 px, centred; its side padding is the mail's
   margin (the kit document adds none), so a 600 px newsletter fits the sender's-design frame without a sideways
-  scroll. That frame runs no script and has an opaque origin, so its height is estimated from its document
-  (`originalHeight`: text, block breaks, pictures' heights, erring high), at most 70vh; a short mail no longer sits
-  in a mostly blank box. The subject is the page's
+  scroll. That frame has an opaque origin and runs none of the mail's scripts; the kit's own measuring script
+  (`vendor/cc-kit/dist/cc-kit-frame.js`, the frame's only allowed script, `allow-scripts` but never
+  `allow-same-origin`) posts its document's height, so the frame takes the mail's full height (capped at 20,000 px)
+  and only the window scrolls. Until the first height comes (or with no script), the page estimates it
+  (`originalHeight`: text, block breaks, pictures' heights, erring high), at most 70vh. The subject is the page's
   heading (the newest message's own subject, "Re:" kept); the newest message is in full under its sender line
   (initials on a colour per person, name, address, the time as a person says it: "Today 10:42", "Yesterday 09:12",
   "Mon 16:05", then "Nov 25, 16:05"; no Unread chip, ✓ / ◉ say the read state); its "to you, Tom, +1 cc" line opens

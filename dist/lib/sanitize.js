@@ -912,8 +912,9 @@ function cidKey(raw) {
 // ---- the original mode (0.6.0; since 0.8.0 the mail window's Original view) ----
 //
 // The mail as its sender laid it out, for the window's Original view, which shows it in the overlay kit's
-// frame (vendor/cc-kit `mountOriginal`) that runs no script and loads nothing from the network (sandbox
-// `allow-popups` only: no allow-scripts, no allow-same-origin; its own CSP: images from data: only). This is the second wall, so the frame's
+// frame (vendor/cc-kit `mountOriginal`) that runs none of the mail's scripts and loads nothing from the network
+// (no allow-same-origin; allow-scripts only for the kit's own measuring script, the one script its CSP names by its
+// exact URL; images from data: only). This is the second wall, so the frame's
 // rules are not the only thing between a hostile mail and the person:
 //
 // - kept: layout tables and their presentational attributes (width, bgcolor, cellpadding, align...),

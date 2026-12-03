@@ -19,8 +19,8 @@
 // text that passed them, and the whole output is checked once more (no backslash, no `<`, no url()
 // but data: images), so a parse of ours that differs from the browser's cannot let one through.
 // This is the second wall: the overlay kit's Original frame (vendor/cc-kit `mountOriginal`: sandboxed with no
-// allow-scripts or allow-same-origin, its own CSP with `img-src data:` and no network) is the first, and holds
-// without this. MAX_CSS is ours and below the kit's own cap (512 KiB of <style> text a frame).
+// allow-same-origin, scripts only the kit's own measuring script by its exact URL, its own CSP with `img-src data:`
+// and no network) is the first, and holds without this. MAX_CSS is ours and below the kit's own cap (512 KiB of <style> text a frame).
 
 const MAX_CSS = 200000 // characters of <style> text in one message; past it the Original view is not offered
 const MAX_STYLE_ATTR = 8000 // one style attribute; a longer one is dropped

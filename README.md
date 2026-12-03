@@ -22,7 +22,7 @@ function that can do nothing else. Since 0.3.0 it asks Google for `gmail.modify`
   time in one header, the text in a 760 px reading column, the sender's footer folded away, and remote
   pictures only when you ask (see "Remote images").
 - **Original view** (0.6.0): a mail opens as its sender designed it (its layout tables, colours and
-  struck-out values), in a sealed frame that runs no script and loads nothing from the web; the
+  struck-out values), in a sealed frame that runs none of the mail's scripts and loads nothing from the web; the
   switch is remembered per sender.
 - **Mark read / Mark unread** (0.3.0): a button on each row; opening a thread leaves it unread
   unless you turn on `markReadOnOpen` (then it is marked read, as Gmail does). In the thread's
@@ -267,7 +267,9 @@ with an HTML part shows each message on a white page under the same header, with
 `<style>` blocks and inline styles. It is built by the plugin's original-mode sanitizer (scripts, frames,
 forms, meta refresh, `<link>`, `<base>`, event attributes and `javascript:` links go; CSS keeps no `url()`
 but pictures already in the mail, no `@import`, no `position: fixed`), and the window shows it in the
-overlay kit's sandboxed frame that runs no script and may load only the pictures the plugin hands it.
+overlay kit's sandboxed frame that runs none of the mail's scripts (only the kit's own script that measures its
+height, so the frame takes the mail's full height and the window has one scrollbar) and may load only the
+pictures the plugin hands it.
 **Simple text** is the reading layout (footer folded, quoted history folded, a reading face); its links open
 in your browser (only links that are in the mail). Selecting text works in Simple text only. A sender you
 never switched opens in the `defaultView` setting. A mail falls back to Simple text when it has no HTML part,
