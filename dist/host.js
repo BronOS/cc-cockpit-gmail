@@ -1537,8 +1537,11 @@ function start(ctx, io = {}) {
         setNotice(r.message, 'error')
         throw new Error(r.message)
       }
-      // ◉ leaves the window open, so it says it worked, in the view that pressed it (Jira's window says its own).
-      if (action === 'markUnread' && !now.viaJira) {
+      // ◉ leaves the window open, so it says it worked, in the view that pressed it: on Jira's window through the
+      // app (`notice`, shown in the clicking view; an older app ignores it), on ours as the page's own toast (which
+      // an older app shows too; returning both would say it twice).
+      if (action === 'markUnread' && now.viaJira) return { notice: 'Marked unread' }
+      if (action === 'markUnread') {
         const v = viewKeyOf(rowIdOfItem(item.id))
         const win = v && windows.get(v.key)
         if (win && !win.ended && from && typeof win.page.toView === 'function') win.page.toView(from, { type: 'notice', text: 'Marked unread' })

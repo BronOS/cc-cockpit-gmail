@@ -739,3 +739,15 @@ test('no addSources and no jira.document call', async () => {
     await b.h.stop()
   }
 })
+
+test('◉ Mark unread on Jira\'s window of a mail: the app shows "Marked unread" in the clicking view (the run\'s notice)', async () => {
+  const b = await signedIn({ jira: withFrom() })
+  await b.ctx.sendPanel({ type: 'open', id: ID.mention })
+  const read = (await itemButtons(b, ID.mention)).find((x) => x.id === 'markRead')
+  await press(read, OWNER)
+  // Mark read is done once its press resolves (the run awaits the write), so the item offers ◉ now.
+  const unread = (await itemButtons(b, ID.mention)).find((x) => x.id === 'markUnread')
+  assert.ok(unread, 'the item is read now')
+  assert.deepEqual(await press(unread, OWNER), { notice: 'Marked unread' })
+  await b.h.stop()
+})

@@ -443,8 +443,8 @@ host's `writeReadState` / `markRow`.
   `inbox-item` overlay's toolbar, where Mark read closes the overlay once it worked unless the
   overlay's data has `closeOnAction: false` (Inbox's "Close the item after Mark read or Done" off,
   passed as `act(id, 'open', { closeOnAction })`; only a literal `false` counts, so an older Inbox
-  or an open from this panel closes; Mark unread never closes, and the mail window's ◉ shows "Marked unread" in the
-  view that pressed it). `ccc gmail read <id>`
+  or an open from this panel closes; Mark unread never closes, and ◉ shows "Marked unread" in the view that pressed it: the
+  mail window's page toast, or on Jira's window of a mail the run's `{ notice }`, which the app shows). `ccc gmail read <id>`
   (`alert:<name>` too) and `ccc gmail unread <threadId>`. Opening a thread from the panel marks it
   read when the project setting `markReadOnOpen` (boolean, default false since 0.4.0; it was true) is on: the threads the open
   read fresh that have an UNREAD message (an alert row: the up to 10 it shows); in the background,
