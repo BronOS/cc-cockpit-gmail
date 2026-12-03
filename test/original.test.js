@@ -9,7 +9,7 @@ const host = require('../dist/host')
 const { sanitizeOriginal, sanitizeHtml, remoteAssetId } = require('../dist/lib/sanitize')
 const { sanitizeStylesheet, sanitizeStyle, MAX_CSS } = require('../dist/lib/css')
 const V = require('../dist/lib/views')
-const { fakeGmail, fakeOAuth, fakeCtx, fakeTriage, fakeStorage, tokens, fixture, NOW, kitView, OWNER } = require('./fakes')
+const { fakeGmail, fakeOAuth, fakeCtx, fakeTriage, fakeStorage, tokens, fixture, NOW, kitView, OWNER, WRITER } = require('./fakes')
 
 // ---- the CSS ----
 
@@ -109,7 +109,13 @@ test('views: a choice per sender, newest last and bounded; the setting for the r
   assert.equal(V.viewFor(list, 'jira@example.com', 'original'), 'reader')
   assert.equal(V.viewFor(list, 'other@example.com', 'original'), 'original')
   assert.equal(V.viewFor(list, 'other@example.com', 'reader'), 'reader')
-  assert.equal(V.viewFor(list, '', 'weird'), 'original')
+  // Anything else is `auto`: by the mail (designed or not).
+  assert.equal(V.viewFor(list, '', 'weird'), 'reader')
+  assert.equal(V.viewFor(list, '', 'weird', true), 'original')
+  assert.equal(V.viewFor(list, 'other@example.com', 'auto', true), 'original')
+  assert.equal(V.viewFor(list, 'other@example.com', 'auto', false), 'reader')
+  // The person's pick for the sender wins over the mail's kind.
+  assert.equal(V.viewFor(list, 'jira@example.com', 'auto', true), 'reader')
   list = V.chooseView(list, 'ann@example.com', 'original')
   list = V.chooseView(list, 'jira@example.com', 'original')
   assert.deepEqual(list, [['ann@example.com', 'original'], ['jira@example.com', 'original']])
@@ -123,7 +129,11 @@ test('views: a choice per sender, newest last and bounded; the setting for the r
 // ---- the host ----
 
 const CLIENT_FILE = JSON.stringify(fixture('client_secret.json'))
-const ID = { jira: '18f0a1b2c3d4e7a1', plain: '18f0a1b2c3d4e7a2', heavy: '18f0a1b2c3d4e7a3' }
+const ID = { jira: '18f0a1b2c3d4e7a1', plain: '18f0a1b2c3d4e7a2', heavy: '18f0a1b2c3d4e7a3', chat: '18f0a1b2c3d4e7a4', news: '18f0a1b2c3d4e7a5' }
+// Written in a mail client (Gmail): a reply over its quote, no layout.
+const CHAT_HTML = '<div dir="ltr">Sounds good, see you at noon.<div class="gmail_quote"><div dir="ltr" class="gmail_attr">On Mon, Ann wrote:</div><blockquote class="gmail_quote" style="margin:0px 0px 0px 0.8ex;border-left:1px solid rgb(204,204,204);padding-left:1ex">Lunch?</blockquote></div></div>'
+// A newsletter: its own colours and two big remote pictures, and a logo (minor: hidden either way).
+const NEWS_HTML = '<body bgcolor="#f4f1ea"><p>This week</p><img src="https://cdn.example.com/hero.png" width="600" height="150"><img src="https://cdn.example.com/two.png" width="600"><img src="https://cdn.example.com/logo.png" alt="Example Co"></body>'
 const JIRA_HTML = '<html><head><style>.old{text-decoration:line-through;color:#bf2600}</style></head><body><table role="presentation" width="600"><tr><td style="background-color:#e3fcef">Status: <span class="old">To Do</span> In Progress. <a href="https://jira.example.com/browse/PROJ-1">View issue</a></td></tr></table></body></html>'
 
 function msg(threadId, n, o) {
@@ -154,6 +164,8 @@ function threads() {
     [ID.jira]: { id: ID.jira, historyId: '1100', messages: [msg(ID.jira, 1, { from: 'Jira <jira@example.com>', subject: 'PROJ-1 moved', html: JIRA_HTML })] },
     [ID.plain]: { id: ID.plain, historyId: '1100', messages: [msg(ID.plain, 2, { from: 'Ann Example <ann@example.com>', subject: 'Lunch', plain: 'Lunch at noon?' })] },
     [ID.heavy]: { id: ID.heavy, historyId: '1100', messages: [msg(ID.heavy, 3, { from: 'News <news@example.com>', subject: 'Heavy', html: `<style>${'p{}'.repeat(MAX_CSS / 3 + 1)}</style><p>Too much style.</p>` })] },
+    [ID.chat]: { id: ID.chat, historyId: '1100', messages: [msg(ID.chat, 4, { from: 'Ann Example <ann@example.com>', subject: 'Re: Lunch', html: CHAT_HTML })] },
+    [ID.news]: { id: ID.news, historyId: '1100', messages: [msg(ID.news, 5, { from: 'Northwind <hello@northwind.example>', subject: 'This week', html: NEWS_HTML })] },
   }
 }
 
@@ -167,7 +179,7 @@ async function until(fn, ms = 2000) {
 
 async function signedIn({ app = {}, appStorage = fakeStorage() }) {
   const reg = tokens()
-  const gmail = fakeGmail({ tokens: reg, threads: threads(), lists: { unread: [ID.jira, ID.plain, ID.heavy], alerts: [], read: [] } })
+  const gmail = fakeGmail({ tokens: reg, threads: threads(), lists: { unread: [ID.jira, ID.plain, ID.heavy, ID.chat, ID.news], alerts: [], read: [] } })
   const ctx = fakeCtx({ project: {}, app, oauth: fakeOAuth(reg), triage: fakeTriage(), appStorage })
   const h = host._start(ctx, { setInterval: () => 0, clearInterval: () => {}, fetch: gmail.fetch, now: () => NOW, setTimeout: () => 0, clearTimeout: () => {}, imageWaitMs: 50, remoteWaitMs: 2000, resolve: async () => [], send: async () => ({ status: 404 }), overlaySettleMs: 10 })
   await h.ready
@@ -225,5 +237,66 @@ test('host: the default view setting; Reader alone for a mail with no HTML or CS
   const heavy = (await openWin(b, ID.heavy)).s
   assert.deepEqual(heavy.originals, [])
   assert.doesNotMatch(heavy.html, /data-original|data-reader|<!--original-->/)
+  await b.h.stop()
+})
+
+
+test('designedMail: a designed mail (layout tables, its own colours, its own pictures) against one written in a mail client', () => {
+  // Written in a mail client: Gmail's reply, Outlook's (its style block has no colours), a signature's small logo, a
+  // white background, one plain table, nothing.
+  for (const html of [
+    CHAT_HTML,
+    '<html><head><style>p.MsoNormal{margin:0cm;font-size:11pt;font-family:Calibri}</style></head><body lang="EN-US"><div class="WordSection1"><p class="MsoNormal">Hi Ann,</p></div></body></html>',
+    '<p>Thanks</p><img data-asset="a1" width="120" height="40">',
+    '<div style="background-color: #ffffff">white</div><div style="background:rgb(255, 255, 255)">white</div>',
+    '<table><tr><td>a small table</td></tr></table>',
+    '',
+  ]) assert.equal(V.designedMail(html), false, html)
+  for (const html of [
+    JIRA_HTML,
+    NEWS_HTML,
+    '<table><tr><td><table><tr><td>nested</td></tr></table></td></tr></table>',
+    '<table width="100%"><tr><td>x</td></tr></table>',
+    '<div style="background:#1f4d3a;color:#fff">Hero</div>',
+    '<td style="background-image:url(data:image/png;base64,AA==)">x</td>',
+    '<p>x</p><img data-asset="r1" width="600">',
+    '<p>x</p><img data-asset="r1">',
+  ]) assert.equal(V.designedMail(html), true, html)
+})
+
+test('host: by default a mail opens by its kind (designed: as the sender made it; written in a mail client: simple text); the sender\'s pick and the setting win', async () => {
+  const b = await signedIn({})
+  assert.equal((await openWin(b, ID.jira)).s.view, 'original', 'a layout table')
+  const chat = await openWin(b, ID.chat)
+  assert.equal(chat.s.view, 'reader')
+  assert.equal(chat.s.originals.length, 1, 'its original is there for the switch')
+  assert.equal(chat.s.remembered, false)
+  // The owner's pick for the sender is kept and wins; the menu then says it is kept, to the owner only.
+  chat.o.send({ type: 'view', view: 'original' }, OWNER)
+  await until(() => b.appStorage.map.has(V.VIEWS_KEY))
+  chat.o.close()
+  await new Promise((r) => setTimeout(r, 0))
+  const again = await openWin(b, ID.chat)
+  assert.equal(again.s.view, 'original')
+  assert.equal(again.s.remembered, true)
+  again.o.connect(WRITER)
+  await until(() => kitView(again.o, 'c-write').phase === 'ready')
+  assert.equal(kitView(again.o, 'c-write').state.remembered, false)
+  await b.h.stop()
+  // The setting set to one view: every mail of a sender with no pick opens in it.
+  const c = await signedIn({ app: { defaultView: 'original' } })
+  assert.equal((await openWin(c, ID.chat)).s.view, 'original')
+  await c.h.stop()
+})
+
+test('host: the pictures that wait go to the page by id (its "picture hidden" blocks in the sender\'s design), a logo not among them', async () => {
+  const b = await signedIn({})
+  const { s } = await openWin(b, ID.news)
+  assert.equal(s.view, 'original')
+  assert.equal(s.hidden.length, 2)
+  for (const id of s.hidden) assert.ok(s.originals[0].html.includes(`<img data-asset="${id}"`), id)
+  assert.match(s.originals[0].html, /<img data-asset="(r[0-9a-f]+)" data-minor alt="Example Co">/)
+  const logo = /<img data-asset="(r[0-9a-f]+)" data-minor/.exec(s.originals[0].html)[1]
+  assert.ok(!s.hidden.includes(logo))
   await b.h.stop()
 })

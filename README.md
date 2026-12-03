@@ -155,7 +155,7 @@ ccc plugin config bronos.gmail 'lanes={"unread":true,"alerts":true,"read":false}
 | Setting | Default | |
 |---|---|---|
 | Remote images (`remoteImages`) | Ask | Ask: remote pictures are placeholders and a bar offers **Show images** and **Always show from &lt;sender&gt;**. Always: every mail's pictures load when it opens |
-| Mail opens in (`defaultView`) | Original | the view a mail opens in when you have not picked one for its sender yet: Original (as the sender designed it) or Reader (the clean reading layout) |
+| Mail opens in (`defaultView`) | By the mail | the view a mail opens in when you have not picked one for its sender yet: by the mail (a plain mail as Simple text, a designed one as its sender designed it), always as the sender designed it, or always Simple text |
 | Image proxy URL template (`imageProxy`) | empty | fetch remote pictures through your own image proxy: a URL with `{url}` where the picture's address goes, URL-encoded, e.g. `https://img.example.com/?url={url}`. Empty: fetched directly. No public proxy is built in |
 
 Under the form, **Always show remote pictures from** lists the senders whose mail opens with its
@@ -219,21 +219,24 @@ prompt shows when Google refuses the first change for the scope (the Gmail box w
 
 ## The thread view
 
-Opening a thread opens its window at once (titled with the row's subject), then reads the thread fresh
+Opening a thread opens its window at once (its header says "✉ Gmail", or "▲ Gmail · alert group"), then reads the thread fresh
 from Gmail (`format=full`). A second click on the same row brings its window to the front. A Jira mail opens
 as its issue in the Jira plugin instead (see "Jira mail").
 
 The window's header (the app draws it): **Discuss with Claude ▾** (the mail as text to a new Claude tab, or
-▾ to one that is open), **Ask** (opens the drawer; it says how many notes the mail has: "Ask · 2 notes"),
-then on the right ✓ **Mark read** (closes the window) or ◉ **Mark unread**, ↗ **Open in Gmail** and **⋯**.
+▾ to one that is open), **✦ Ask** (opens the drawer, and shows pressed while it is open; it says how many notes
+the mail has: "✦ Ask · 2 notes"), then on the right ✓ **Mark read** (closes the window) or ◉ **Mark unread**,
+↗ **Open in Gmail** and **⋯**. A Jira mail also has the switch **◆ Issue KEY | ✉ The mail** after the title.
 
 The mail sits in one column of at most 720 px: the subject, then the newest message in full under its
-sender line (initials, name, address, the time, Unread while it is unread). Click **to you, … ▾** for the
-details: from, to, cc, the dates, the labels, the message count and the Gmail link. Earlier messages of a
-thread are one line each (who, the start of the text, when); click one to read it in place. Quoted
-history and the sender's footer stay folded.
+sender line (initials on a colour per person, name, address, the time: "Today 10:42", "Yesterday 09:12",
+"Mon 16:05", then the date). Click **to you, Tom, +1 cc ▾** for the details: from (with the address), to,
+cc, the date, the labels and how many messages the thread has. Earlier messages of a thread sit in one box,
+a line each (who, the start of the text, when); click one to read it in place. Quoted history ("··· quoted
+text") and the sender's footer stay folded; attachments are 📎 chips. An alert group shows its newest mail
+(Discuss and Ask still get all of its threads).
 
-**The drawer** (closed until you ask): **Ask** is core's chat about the mail (you and write guests);
+**The drawer** (closed until you ask; the mail moves aside for it): **Ask** is core's chat about the mail (you and write guests);
 **Notes** lists the notes on the mail and the note for Claude. Notes are core's, kept under the key
 `gmail:<thread id>` and shown in every view.
 
@@ -243,8 +246,11 @@ and clicking a note in Notes scrolls to it) and **Discuss** (the selection becom
 already covers it, then Discuss with Claude opens on a new session).
 
 **⋯** holds "Show mail from &lt;address&gt;": **As the sender designed it** or **Simple text** (your choice is
-remembered for that sender, app-wide, at most 500 senders; a guest's switch changes only that guest's
-window), and the pictures' **Show images** and **Always show from &lt;address&gt;** while some wait.
+remembered for that sender, app-wide, at most 500 senders, and the menu says so; a guest's switch changes only
+that guest's window), "Remote images" with **Show images in this mail** and **Always show from &lt;address&gt;**
+while some wait, and **↗ Open in Gmail**. Until you pick, a mail opens by its kind: one written in a mail
+client as Simple text, a designed one (a newsletter, a receipt) as its sender designed it, with a "picture
+hidden" block for each picture that waits.
 
 A read guest's window has no header buttons: its page has its own **Notes** (read only) and **⋯** (the view
 switch, for that window only).
@@ -255,8 +261,8 @@ same window. A mail that was never shown to you is not marked read: with `markRe
 thread is marked read once your own copy of the window has the mail (or, for a Jira mail, once the Jira
 window is up), never because a guest looked.
 
-**Simple text and As the sender designed it** (0.6.0 as Reader and Original). A mail with an HTML part opens
-as its sender designed it: each message on a white page under the same header, with its layout tables,
+**Simple text and As the sender designed it** (0.6.0 as Reader and Original). As the sender designed it, a mail
+with an HTML part shows each message on a white page under the same header, with its layout tables,
 `<style>` blocks and inline styles. It is built by the plugin's original-mode sanitizer (scripts, frames,
 forms, meta refresh, `<link>`, `<base>`, event attributes and `javascript:` links go; CSS keeps no `url()`
 but pictures already in the mail, no `@import`, no `position: fixed`), and the window shows it in the

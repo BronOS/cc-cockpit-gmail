@@ -254,11 +254,16 @@ function mailMsg(id, o) {
   return { id, internalDate: String(o.at || 0), labelIds: o.unread ? ['UNREAD', 'INBOX'] : ['INBOX'], payload: { mimeType: 'text/html', headers, body: { size: html.length, data: b64(html) } } }
 }
 
-test('mail layout: the subject first, then each message with avatar, sender line, "to …", time and Unread chip; no aside', () => {
+test('mail layout: the subject first, then each message with avatar, sender line, "to …" (Cc counted), time; no Unread chip; no aside', () => {
   const at = Date.UTC(2026, 10, 6, 14, 9)
   const d = threadDocument({ title: 'Your order', mail: true, now: at + 60000, aside: false, messages: [mailMsg('m1', { at, unread: true, cc: 'Carol Example <carol@example.com>' })] })
   assertReviewerSafe(d.html)
-  assert.match(d.html, /^<h1>Your order<\/h1>\n<div class="mail-msg"><div class="mail-head"><div class="mail-avatar">AE<\/div><div class="mail-who"><div class="mail-from"><span class="mail-name">Ann Example<\/span><span class="mail-addr">ann@example\.com<\/span><\/div><div class="mail-to">to Me, Bob Example · cc Carol Example<\/div><\/div><div class="mail-when">Today \d\d:\d\d<br><span class="mail-chip">Unread<\/span><\/div><\/div>/)
+  assert.match(d.html, /^<h1>Your order<\/h1>\n<div class="mail-msg"><div class="mail-head"><div class="mail-avatar" title="ann@example\.com">AE<\/div><div class="mail-who"><div class="mail-from"><span class="mail-name">Ann Example<\/span><span class="mail-addr">ann@example\.com<\/span><\/div><div class="mail-to">to Me, Bob Example, \+1 cc<\/div><\/div><div class="mail-when">Today \d\d:\d\d<\/div><\/div>/)
+  assert.doesNotMatch(d.html, /mail-chip|Unread/, 'the read state is the header\'s ✓ / ◉')
+  // The account itself: "you" among the recipients, "You" as a sender.
+  const mine = threadDocument({ title: 'Mine', mail: true, now: at, me: 'me@example.com', messages: [mailMsg('m1', { at }), mailMsg('m2', { at: at + 1, from: 'Me <me@example.com>', to: 'Ann Example <ann@example.com>' })] })
+  assert.match(mine.html, /<div class="mail-to">to you, Bob Example<\/div>/)
+  assert.match(mine.html, /<div class="mail-avatar" title="me@example\.com">Y<\/div><div class="mail-who"><div class="mail-from"><span class="mail-name">You<\/span><span class="mail-addr">me@example\.com<\/span>/)
   assert.match(d.html, /<div class="mail-body"><p>Hi<\/p><\/div><\/div>$/)
   assert.doesNotMatch(d.html, /class="card/, 'no cards, no tint')
   assert.equal(d.aside, undefined)
@@ -267,7 +272,7 @@ test('mail layout: the subject first, then each message with avatar, sender line
   assert.doesNotMatch(when(at, at + 3 * 86400000), /^Today/)
 })
 
-test('mail layout, folded (the window): the newest message in full, earlier ones one line each; its Unread chip and "to …" are parts', () => {
+test('mail layout, folded (the window): the newest message in full, earlier ones one line each (avatar, name, start of the text, time); its "to …" is a part', () => {
   const at = Date.UTC(2026, 10, 6, 14, 9)
   const messages = [
     mailMsg('m1', { at: at - 7200000, html: '<p>First text</p>' }),
@@ -278,16 +283,17 @@ test('mail layout, folded (the window): the newest message in full, earlier ones
   assertReviewerSafe(d.html)
   const earlier = d.html.match(/<details class="mail-msg">/g) || []
   assert.equal(earlier.length, 2, 'two earlier messages fold')
-  assert.match(d.html, /<details class="mail-msg"><summary class="mail-head"><span class="mail-avatar">AE<\/span><span class="mail-who"><span class="mail-name">Ann Example<\/span> <span class="mail-to">[^<]*<\/span><\/span><span class="mail-when">[^<]*<\/span><\/summary>\n<div class="mail-to">to Me, Bob Example<\/div><div class="mail-body"><p>First text<\/p><\/div><\/details>/)
-  // An earlier unread one says so on its line.
-  assert.match(d.html, /<span class="mail-name">Bob Example<\/span>.*?<span class="mail-chip">Unread<\/span><\/span><\/summary>/)
-  // The newest: in full, its chip a part even when it is read (the page shows it by the thread's state).
-  assert.match(d.html, /<div class="mail-msg"><div class="mail-head">.*<div class="mail-to" data-part="recipients">to Me, Bob Example<\/div>.*<span class="mail-chip" data-part="unread">Unread<\/span>.*<p>Newest text<\/p>/s)
-  assert.equal((d.html.match(/data-part="unread"/g) || []).length, 1)
+  // Each line: avatar, name, the start of the text, time (the page lays them out in columns); open, the body only (no
+  // "to …" line, no chip).
+  assert.match(d.html, /<details class="mail-msg"><summary class="mail-head"><span class="mail-avatar" title="ann@example\.com">AE<\/span><span class="mail-name">Ann Example<\/span><span class="mail-to">[^<]*<\/span><span class="mail-when">[^<]*<\/span><\/summary>\n<div class="mail-body"><p>First text<\/p><\/div><\/details>/)
+  assert.match(d.html, /<span class="mail-name">Bob Example<\/span><span class="mail-to">[^<]*<\/span><span class="mail-when">[^<]*<\/span><\/summary>/)
+  // The newest: in full, its "to …" a part the page opens the details from.
+  assert.match(d.html, /<div class="mail-msg"><div class="mail-head">.*<div class="mail-to" data-part="recipients">to Me, Bob Example<\/div>.*<p>Newest text<\/p>/s)
+  assert.doesNotMatch(d.html, /mail-chip|data-part="unread"/)
   // A single mail is its own newest.
   const one = threadDocument({ title: 'One', mail: true, fold: true, now: at, messages: [mailMsg('m1', { at })] })
   assert.doesNotMatch(one.html, /<details class="mail-msg">/)
-  assert.match(one.html, /data-part="unread"/)
+  assert.match(one.html, /data-part="recipients"/)
   // The originals' markers still land in a folded message.
   const orig = threadDocument({ title: 'O', mail: true, fold: true, original: true, now: at, messages: messages.slice(0, 2) })
   assert.match(orig.html, /<details class="mail-msg">.*<div class="mail-body" data-reader="m1">.*<div data-original="m1"><\/div><\/details>/s)
@@ -318,20 +324,27 @@ test('mail layout: remote pictures are placeholders; the bar counts the ones not
 const TL = require('../panels/threadlogic')
 
 test('the ⋯ menu: the view switch on a mail with an original, the pictures\' actions while some wait and as the copy may', () => {
-  const owner = { hasOriginal: true, sender: 'ann@example.com', picturesWaiting: true, images: { show: true, always: 'ann@example.com' } }
+  const owner = { hasOriginal: true, sender: 'ann@example.com', keepView: true, remembered: false, picturesWaiting: true, images: { show: true, always: 'ann@example.com' }, openGmail: true }
   assert.deepEqual(TL.menuItems(owner, 'original'), [
     { id: 'heading', kind: 'heading', label: 'Show mail from ann@example.com' },
     { id: 'original', kind: 'radio', label: 'As the sender designed it', checked: true },
     { id: 'reader', kind: 'radio', label: 'Simple text', checked: false },
-    { id: 'showImages', kind: 'action', label: 'Show images' },
+    { id: 'kept', kind: 'note', label: 'Your pick is remembered for this sender' },
+    { id: 'heading', kind: 'heading', label: 'Remote images' },
+    { id: 'showImages', kind: 'action', label: 'Show images in this mail' },
     { id: 'alwaysShow', kind: 'action', label: 'Always show from ann@example.com' },
+    { id: 'separator', kind: 'separator', label: '' },
+    { id: 'openGmail', kind: 'action', label: '↗ Open in Gmail' },
   ])
-  // No original: no view items. No pictures waiting (or shown already): no picture items.
-  assert.deepEqual(TL.menuItems({ ...owner, hasOriginal: false }, 'reader').map((x) => x.id), ['showImages', 'alwaysShow'])
-  assert.deepEqual(TL.menuItems({ ...owner, picturesWaiting: false }, 'reader').map((x) => x.id), ['heading', 'original', 'reader'])
+  // A pick kept already says so.
+  assert.equal(TL.menuItems({ ...owner, remembered: true }, 'reader')[3].label, 'Remembered for this sender')
+  // No original: no view items. No pictures waiting (or shown already): no picture items. No ↗ (a read copy): no Open.
+  assert.deepEqual(TL.menuItems({ ...owner, hasOriginal: false }, 'reader').map((x) => x.id), ['heading', 'showImages', 'alwaysShow', 'separator', 'openGmail'])
+  assert.deepEqual(TL.menuItems({ ...owner, picturesWaiting: false, openGmail: false }, 'reader').map((x) => x.id), ['heading', 'original', 'reader', 'kept'])
   assert.deepEqual(TL.menuItems({ hasOriginal: false, picturesWaiting: false, images: null }, 'reader'), [])
-  // A write guest: Show images, never Always show (the host's projectFor gives it no address).
-  assert.deepEqual(TL.menuItems({ ...owner, images: { show: true, always: '' } }, 'reader').map((x) => x.id), ['heading', 'original', 'reader', 'showImages'])
+  assert.deepEqual(TL.menuItems({ hasOriginal: false, picturesWaiting: false, images: null, openGmail: true }, 'reader').map((x) => x.id), ['openGmail'])
+  // A write guest: Show images, never Always show (the host's projectFor gives it no address), and no kept pick.
+  assert.deepEqual(TL.menuItems({ ...owner, keepView: false, images: { show: true, always: '' } }, 'reader').map((x) => x.id), ['heading', 'original', 'reader', 'heading', 'showImages', 'separator', 'openGmail'])
 })
 
 test('a read guest\'s copy: no Show images, no Always show, no remembered view; its own Notes and view controls only', () => {
@@ -346,7 +359,7 @@ test('a read guest\'s copy: no Show images, no Always show, no remembered view; 
   assert.deepEqual(items.map((x) => x.id), ['heading', 'original', 'reader'])
   // Its switch stays in its own copy and says so.
   assert.equal(TL.viewToast(false, 'ann@example.com', 'original'), 'Shown as the sender designed it in this window only.')
-  assert.equal(TL.viewToast(true, 'ann@example.com', 'reader'), 'Mail from ann@example.com will open as simple text.')
+  assert.equal(TL.viewToast(true, 'ann@example.com', 'reader'), 'Mail from ann@example.com opens as simple text from now on')
   // Its Notes control opens the drawer on Notes, and closes it when Notes is what it shows.
   assert.deepEqual(TL.drawerStep({ toggle: true, tab: 'notes' }, { isOpen: false, selected: 'ask' }), { do: 'open', tab: 'notes' })
   assert.deepEqual(TL.drawerStep({ toggle: true, tab: 'notes' }, { isOpen: true, selected: 'notes' }), { do: 'close' })
@@ -359,8 +372,8 @@ test('the drawer requests and the pictures line', () => {
   assert.equal(TL.drawerStep(null, {}), null)
   assert.equal(TL.barCount('4 remote images are not shown (senders can track when you open mail).'), 4)
   assert.equal(TL.barCount(''), 0)
-  assert.equal(TL.picturesLine(4), '4 pictures hidden')
-  assert.equal(TL.picturesLine(1), '1 picture hidden')
+  assert.equal(TL.picturesLine(4), '🖼 4 pictures hidden')
+  assert.equal(TL.picturesLine(1), '🖼 1 picture hidden')
   assert.equal(TL.picturesLine(0), '')
 })
 
@@ -376,4 +389,37 @@ test('threadlogic: a short mail\'s original frame is about its own height, a lon
   assert.equal(L.originalHeight(''), L.ORIGINAL_MIN_PX)
   assert.equal(L.toastMs('ok'), 2670)
   assert.equal(L.toastMs('x'.repeat(1000)), 8000)
+})
+
+test('a message\'s time as a person says it: today, yesterday, a weekday within the week, then the date', () => {
+  const now = new Date(2026, 11, 2, 10, 54).getTime()
+  const day = (d, h, m, y = 2026, mo = 11) => new Date(y, mo, d, h, m).getTime()
+  const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+  assert.equal(when(day(2, 9, 5), now), 'Today 09:05')
+  assert.equal(when(day(1, 18, 6), now), 'Yesterday 18:06')
+  assert.equal(when(day(29, 16, 5, 2026, 10), now), `${DAYS[new Date(2026, 10, 29).getDay()]} 16:05`)
+  assert.equal(when(day(25, 16, 5, 2026, 10), now), 'Nov 25, 16:05', 'a week ago is a date')
+  assert.equal(when(day(20, 8, 0, 2025, 10), now), 'Nov 20, 2025')
+  assert.equal(when(day(3, 8, 0), now), 'Dec 3, 08:00', 'a time ahead of the clock is a date')
+  assert.equal(when(0, now), '')
+  assert.match(when(day(2, 9, 5)), /^2026-12-02 09:05$/, 'no clock: the stamp')
+})
+
+test('avatars: one colour per person, the same everywhere, from a fixed palette dark initials read on', () => {
+  const a = TL.avatarColour('ann@example.com')
+  assert.ok(TL.AVATAR_COLOURS.includes(a))
+  assert.equal(TL.avatarColour('ANN@example.com '), a)
+  const seen = new Set(['ann@example.com', 'bob@example.com', 'carol@example.com', 'dan@example.com', 'eve@example.com', 'me@example.com'].map(TL.avatarColour))
+  assert.ok(seen.size >= 3, 'people differ')
+  assert.ok(TL.AVATAR_COLOURS.includes(TL.avatarColour('')))
+})
+
+test('the "picture hidden" block is a PNG data URL the kit\'s frame takes (600 x 150)', () => {
+  const { HIDDEN_PICTURE } = require('../panels/hidden-picture')
+  // The kit's frame keeps only these (isImageDataUrl in the vendored kit); anything else would be dropped.
+  assert.match(HIDDEN_PICTURE, /^data:image\/png;base64,[A-Za-z0-9+/]*={0,2}$/)
+  const png = Buffer.from(HIDDEN_PICTURE.slice(HIDDEN_PICTURE.indexOf(',') + 1), 'base64')
+  assert.equal(png.subarray(1, 4).toString('latin1'), 'PNG')
+  assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [600, 150])
+  assert.ok(HIDDEN_PICTURE.length < 10000, 'small enough to ship in the page')
 })

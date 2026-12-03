@@ -164,13 +164,17 @@ around a narrow strip of mail became core's header and one column of mail. Code:
 - **One window per thread, one copy per view.** `ctx.overlay.start({ kind: 'html', file: 'panels/thread.html',
   title, size: 'large', type, notes: { key }, buttons })`: one copy of the page in every view of the project (the
   owner's desktop and browsers, the guests Gmail is shown to). Its key is `gmail:<thread>` (`gmail:alert:<hash>`
-  for an alert group); a second open of the same row focuses it. It opens before the thread is read (titled with
-  the row's subject: an overlay cannot be retitled) and shows Loading…; main's refusal (3 open, 10 a minute) is a
+  for an alert group); a second open of the same row focuses it. It opens before the thread is read and shows
+  Loading…; its title names the source ("✉ Gmail", "▲ Gmail · alert group"), since the subject is the page's
+  heading (core's Discuss line then reads "About: ✉ Gmail"; the text it sends names the mail); main's refusal (3 open, 10 a minute) is a
   panel notice. `type` is `inbox-item` (Inbox's and the item buttons' key). A Jira mail opens as its issue instead
   (section "Jira mail").
-- **The header is core's.** Left to right: the title, "Issue KEY" (`slot: 'start'`, a Jira mail only), Discuss
-  with Claude ▾ (core's), **Ask** (its label counts the notes: "Ask · 2 notes", kept current from
-  `ctx.notes(key).onChange`), the other plugins' labelled type buttons (Inbox's Done), a divider, then the icons
+- **The header is core's.** Left to right: the title, a Jira mail's switch (two adjoining `slot: 'start'` buttons,
+  "◆ Issue KEY" and "✉ The mail", this side `pressed`; an app that draws an adjoining pair as one control does, and
+  the pressed half does nothing), Discuss with Claude ▾ (core's), **✦ Ask** (its label counts the notes: "✦ Ask · 2
+  notes", kept current from `ctx.notes(key).onChange`; drawn `pressed` while the drawer is open: the page reports
+  `{ type: 'drawer', open }`, and since the header is one for every view, it follows the writing view that changed
+  its drawer last), the other plugins' labelled type buttons (Inbox's Done), a divider, then the icons
   ✓ Mark read / ◉ Mark unread (our type buttons, `slot: 'icon'`), ↗ Open in Gmail and ⋯ (our opener buttons,
   `slot: 'icon'`), ✕. `check` and `open-external` are core icon names; `icons/mark-unread.svg` and
   `icons/more.svg` are ours (an older app refuses an unknown core name, and then the whole `start`). An older app
@@ -188,18 +192,28 @@ around a narrow strip of mail became core's header and one column of mail. Code:
   scroll. That frame runs no script and has an opaque origin, so its height is estimated from its document
   (`originalHeight`: text, block breaks, pictures' heights, erring high), at most 70vh; a short mail no longer sits
   in a mostly blank box. The subject is the page's
-  heading; the newest message is in full under its sender line (initials, name, address, the time and an Unread
-  chip that follows Mark read / unread while the window is open: `{ type: 'read', unread }`); its "to …" line opens
-  the details (From, To, Cc, Date, Labels, the message count, the Gmail link) as a popover. Earlier messages are one
-  line each (avatar, name, the start of the text, time) that opens in place (`<details>` in the document). Quoted
-  history and the sender's footer stay folded. Pictures that wait are one quiet line under the mail ("4 pictures
-  hidden · Show · Always from this sender"), the same rules as "Remote images".
-- **The ⋯ menu**: "Show mail from &lt;address&gt;": As the sender designed it / Simple text (the per-sender memory; a
-  toast says it is remembered, or that a guest's switch is this window only), Show images, Always show from
-  &lt;address&gt;, each only as the copy may and only where it applies (no view items on a mail with no original). Simple
+  heading (the newest message's own subject, "Re:" kept); the newest message is in full under its sender line
+  (initials on a colour per person, name, address, the time as a person says it: "Today 10:42", "Yesterday 09:12",
+  "Mon 16:05", then "Nov 25, 16:05"; no Unread chip, ✓ / ◉ say the read state); its "to you, Tom, +1 cc" line opens
+  the details as a popover, a compact list of the shown message: From with its address, To, Cc, Date, Labels (not
+  Unread, Sent or Draft), Thread (the message count). The account is "you" among the recipients and "You" as a
+  sender. Earlier messages are one bordered box, a row each (avatar, name in a column, the start of the text, time)
+  that opens in place to its text (`<details>` in the document). Quoted history folds under "··· quoted text", the
+  sender's footer under its own pill; attachments are 📎 chips with their size. Pictures that wait are one quiet
+  line right under the mail ("🖼 4 pictures hidden · Show · Always from this sender"), the same rules as "Remote
+  images"; in the sender's design each waiting picture is a "picture hidden" block (a PNG the page hands the frame
+  for its id, `state.hidden`) until Show images loads it. An alert group shows its newest mail (that thread
+  only, under its own subject); Discuss and Ask still get every thread read.
+- **The ⋯ menu** (left-aligned, the chosen view an accent ✓): "Show mail from &lt;address&gt;": As the sender designed it /
+  Simple text, then for the owner "Your pick is remembered for this sender" ("Remembered for this sender" once
+  kept; a toast says "Mail from … opens … from now on", or that a guest's switch is this window only); "Remote
+  images": Show images in this mail, Always show from &lt;address&gt;; then ↗ Open in Gmail (`{ type: 'openGmail' }`,
+  opened in the clicking view, owner and write copies). Each only as the copy may and only where it applies (no
+  view items on a mail with no original, no picture items when none wait). Simple
   text is the reading layout below; As the sender designed it is section "Original view".
-- **The drawer** (the kit's side tabs in drawer mode: closed at open, 380 px over the right edge, the mail does not
-  reflow): **Ask** (core's chat about the mail; owner and write guests) and **Notes** (core's, under the overlay's
+- **The drawer** (the kit's side tabs in drawer mode: closed at open, 380 px at the right edge; the page gives the
+  column the rest of the width while it is open, so the mail reflows beside it and is never under it; under 700 px
+  the drawer is the whole width): **Ask** (core's chat about the mail; owner and write guests) and **Notes** (core's, under the overlay's
   `notes: { key }`, every view; the note for Claude at its foot). Its open state is per window, never remembered.
 - **Selection** (Simple text only; the sender's design is a sealed frame, so the page shows "To add a note or ask
   about a selection, switch to Simple text (⋯)."): the kit's menu offers **Ask about this** (the drawer on Ask with
@@ -236,10 +250,10 @@ around a narrow strip of mail became core's header and one column of mail. Code:
   below), else `text/plain` as paragraphs. Quoted history (`gmail_quote`, `blockquote type=cite`)
   folded into `<details>`. The kit's renderer sanitizes again (a second wall).
 - The mail layout (0.6.0, `document.js` `messageCard` with `o.mail`; the window always uses it, folded since 0.10.0:
-  `o.fold`, the earlier messages as `<details class="mail-msg">` lines, the newest one's Unread chip and "to …" as the
-  parts `unread` and `recipients` the page shows, hides or opens; the text never changes, so notes keep their
-  anchors): `<h1>` subject, the images bar (hidden by the page, which draws its one line), then per message a `mail-head` (initials avatar, name and address, "to … ·
-  cc …", "Today HH:MM" and an Unread chip) and the `mail-body`, with the `mail-*` classes the kit's
+  `o.fold`, the earlier messages as `<details class="mail-msg">` lines, the newest one's "to …" as the part
+  `recipients` the page opens the details from; the text never changes, so notes keep their anchors): `<h1>`
+  subject, the images bar (hidden by the page, which draws its one line), then per message a `mail-head` (initials
+  avatar titled with the address, name and address, "to you, Tom, +1 cc", the time) and the `mail-body`, with the `mail-*` classes the kit's
   renderer keeps. A lone call-to-action link ("View …", "Open …") gets `mail-cta`. A thread of
   several mails opens at its newest one, a single mail at its top. Gmail draws no Jira issue (0.8.0:
   section "Jira mail").
@@ -297,8 +311,12 @@ The mail as its sender designed it, beside the Reader layout above, in the overl
 - **Memory**: the owner's switch is the page's message `{ type: 'view', view }` (sent only when its
   state has `keepView`, and kept by the host only for an owner's `from`); it stores the choice for
   the thread's latest sender in appStorage `viewBySender`, `[[address, view]]` pairs, the newest
-  last, at most 500. A guest's switch stays in its own copy. The app setting `defaultView`
-  (Original) covers a sender with no choice.
+  last, at most 500. A guest's switch stays in its own copy. The app setting `defaultView` covers a sender with no
+  choice: `auto` (the default, "By the mail") opens a designed mail as its sender made it and one written in a mail
+  client as Simple text (`views.js` `designedMail`, on the newest message's Original: two or more tables, a table
+  at a page's width or `role="presentation"`, a background colour or picture that is not white, a picture of its own
+  of at least 200 x 100 px; a wrong guess costs a ⋯ click and the pick is kept), `original` or `reader` every mail.
+  The menu says whether the owner's pick is kept already (`state.remembered`, the owner's copy only).
 - **Fallback**: Reader when the mail has no HTML part, its CSS is over the cap, the budget is spent,
   or the kit refuses to build the frame (its own caps above).
 

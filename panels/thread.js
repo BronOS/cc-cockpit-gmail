@@ -1,21 +1,23 @@
 'use strict'
-/* global document, window, ccPanel, ccKit, pageAccess, menuItems, barCount, picturesLine, drawerStep, viewToast */
+/* global document, window, ccPanel, ccKit, pageAccess, menuItems, barCount, picturesLine, drawerStep, viewToast, originalHeight, toastMs, avatarColour, HIDDEN_PICTURE */
 // The mail window (0.10.0: one column, the mail first). The host (dist/host.js, through the kit's makePage) sends
 // this copy `cc-kit.init` (its access, the app's word, and its first drawer tab), then the mail (`cc-kit.state`:
-// { key, title, html, aside, assets, originals, view, start, images, imagesStatus, barHidden, unread, sender, keepView },
+// { key, title, html, aside, assets, originals, view, start, images, imagesStatus, barHidden, unread, sender, keepView,
+//   remembered, hidden },
 // already cut down to what this copy may use: projectFor), or loading / failed. Its own messages:
 //   { type: 'asset', id, dataUrl }        a remote picture a Show images press loaded
 //   { type: 'images', hideBar, status }   that press is over: the line goes (or stays, with why)
-//   { type: 'read', unread }              the thread was marked read or unread: the Unread chip follows
+//   { type: 'read', unread }              the thread was marked read or unread (kept in the state)
 //   { type: 'menu' }                      the header's ⋯ in this view: open (or close) the menu
 // and `cc-kit.drawer` (the header's Ask in this view) through the kit's connect. To the host: { type: 'showImages' },
-// { type: 'alwaysShow' }, { type: 'view', view } (the owner's switch, kept for the sender). The host decides each by
+// { type: 'alwaysShow' }, { type: 'view', view } (the owner's switch, kept for the sender), { type: 'openGmail' } (⋯'s
+// Open in Gmail) and { type: 'drawer', open } (Ask drawn pressed while the drawer is open). The host decides each by
 // this copy's access again; a control drawn here is only a hint. Core draws the header (Discuss, Ask, ✓ / ◉, ↗, ⋯, ✕)
 // for owner and write copies; a read copy has no header buttons, so its page draws a Notes toggle and its own ⋯.
 //
 // Never innerHTML: the mail goes through the kit's renderer (Simple text) or the kit's sandboxed frame (as the sender
-// designed it), every other text through textContent. The document's parts (the images bar, the Unread chip, the
-// recipients line) are hidden or shown, never removed or added to, so the notes' anchors count the same text in
+// designed it), every other text through textContent. The document's parts (the images bar, the recipients line)
+// are hidden or shown, never removed or added to, so the notes' anchors count the same text in
 // every copy. The decisions are in threadlogic.js (loaded first, node-tested).
 
 const $ = (id) => document.getElementById(id)
@@ -40,6 +42,7 @@ function reset() {
   win = null
   col.replaceChildren()
   drawerHost.replaceChildren()
+  document.body.classList.remove('drawer-open')
   $('menu').hidden = true
   $('details').hidden = true
 }
@@ -89,9 +92,10 @@ function draw(s) {
   mounted.push(doc)
   win = { doc, assets, originals: new Map(), view: s.view === 'original' && originals.size ? 'original' : 'reader', drawer: null, s, sender }
 
-  // The Unread chip of the newest message: shown by the thread's read state, now and after ✓ / ◉.
-  win.chip = doc.root.querySelector('[data-part="unread"]')
-  showUnread(s.unread === true)
+  // Each person's avatar in their own colour, by the address in its title (the same in every copy).
+  for (const a of doc.root.querySelectorAll('.mail-avatar')) a.style.background = avatarColour(a.getAttribute('title') || a.textContent)
+  // The pictures that wait: "picture hidden" blocks in the sender's design until Show images loads them.
+  win.hidden = new Set(Array.isArray(s.hidden) ? s.hidden.filter((x) => typeof x === 'string') : [])
 
   // "to you, Tom, +1" opens the details (From, To, Cc, Date, Labels, the message count): a popover, not a column.
   const recipients = doc.root.querySelector('[data-part="recipients"]')
@@ -168,7 +172,17 @@ function draw(s) {
   mounted.push(notes, global)
   if (notes.el) tabs.push({ id: 'notes', label: 'Notes', panel: notesPane })
   if (tabs.length) {
-    win.drawer = ccKit.mountSideTabs(drawerHost, { tabs, selected: init.tab, drawer: true })
+    win.drawer = ccKit.mountSideTabs(drawerHost, {
+      tabs,
+      selected: init.tab,
+      drawer: true,
+      // The drawer pushes the column (the mail reflows beside it, never under it); the header's Ask is drawn pressed
+      // while it is open (the host sets it for the owner's and write copies, which have Ask).
+      onOpenChange: (open) => {
+        document.body.classList.toggle('drawer-open', open === true)
+        if (access.write) ccPanel.post({ type: 'drawer', open: open === true })
+      },
+    })
     mounted.push(win.drawer)
     label()
   }
@@ -192,7 +206,15 @@ function draw(s) {
 
 /** What the ⋯ menu is built from, for the mail drawn now. */
 function menuState() {
-  return { hasOriginal: win.doc.root.querySelector('[data-original]') !== null && win.s.originals && win.s.originals.length > 0, sender: win.sender, picturesWaiting: win.picturesWaiting, images: win.images }
+  return {
+    hasOriginal: win.doc.root.querySelector('[data-original]') !== null && win.s.originals && win.s.originals.length > 0,
+    sender: win.sender,
+    keepView: win.s.keepView === true,
+    remembered: win.s.remembered === true,
+    picturesWaiting: win.picturesWaiting,
+    images: win.images,
+    openGmail: pageAccess(init.access).write,
+  }
 }
 
 /** Each message's own rendering in the kit's sandboxed frame, made on first show; Simple text otherwise. */
@@ -204,7 +226,7 @@ function showView(v) {
     const reader = win.doc.root.querySelector(`[data-reader="${id}"]`)
     if (!slot) continue
     if (v === 'original' && !win.originals.has(id)) {
-      const frame = ccKit.mountOriginal(slot, { html, assets: (a) => win.assets.get(a) || null, title: 'As the sender designed it' })
+      const frame = ccKit.mountOriginal(slot, { html, assets: (a) => win.assets.get(a) || (win.hidden.has(a) ? HIDDEN_PICTURE : null), title: 'As the sender designed it' })
       // The kit's frame is 70vh; a short mail gets about its own height (threadlogic's originalHeight).
       if (frame.frame) frame.frame.style.height = `min(70vh, ${originalHeight(html)}px)`
       mounted.push(frame)
@@ -221,10 +243,6 @@ function showView(v) {
 
 /** Shown in Original when Simple text offers the selection menu. */
 const ORIGINAL_HINT = 'To add a note or ask about a selection, switch to Simple text (⋯).'
-
-function showUnread(unread) {
-  if (win && win.chip) win.chip.hidden = !unread
-}
 
 function drawerNow() {
   return win && win.drawer ? { isOpen: win.drawer.isOpen(), selected: win.drawer.selected() } : { isOpen: false, selected: '' }
@@ -248,11 +266,18 @@ function toggleMenu() {
   menu.replaceChildren()
   if (!items.length) menu.append(el('div', { class: 'menu-note' }, 'Nothing to change for this mail.'))
   for (const it of items) {
-    if (it.kind === 'heading') {
-      menu.append(el('div', { class: 'menu-heading' }, it.label))
+    if (it.kind === 'heading' || it.kind === 'note') {
+      menu.append(el('div', { class: it.kind === 'note' ? 'menu-note' : 'menu-heading' }, it.label))
       continue
     }
-    const b = el('button', { type: 'button', role: it.kind === 'radio' ? 'menuitemradio' : 'menuitem' }, el('span', { class: 'mark', 'aria-hidden': 'true' }, it.checked ? '●' : ''), it.label)
+    if (it.kind === 'separator') {
+      menu.append(el('hr'))
+      continue
+    }
+    // Left-aligned, after a check column: the chosen view has an accent ✓ (a shape, not a shade).
+    const b = it.kind === 'radio'
+      ? el('button', { type: 'button', role: 'menuitemradio' }, el('span', { class: 'mark', 'aria-hidden': 'true' }, it.checked ? '✓' : ''), it.label)
+      : el('button', { type: 'button', role: 'menuitem' }, it.label)
     if (it.kind === 'radio') b.setAttribute('aria-checked', String(it.checked === true))
     b.addEventListener('click', () => {
       closePopups()
@@ -261,8 +286,9 @@ function toggleMenu() {
     menu.append(b)
   }
   menu.hidden = false
+  // Keys work in the menu at once; the ring shows only once a key moves in it (not on a mouse open).
   const first = menu.querySelector('button')
-  if (first) first.focus()
+  if (first) first.focus({ focusVisible: false })
 }
 
 function choose(id) {
@@ -272,10 +298,14 @@ function choose(id) {
     showView(id)
     // Only the owner's choice is kept for the sender (the host refuses a guest's anyway).
     const kept = win.s.keepView === true
-    if (kept) ccPanel.post({ type: 'view', view: id })
+    if (kept) {
+      ccPanel.post({ type: 'view', view: id })
+      win.s.remembered = true
+    }
     toast(viewToast(kept, win.sender, id))
   } else if (id === 'showImages') press({ type: 'showImages' })
   else if (id === 'alwaysShow') press({ type: 'alwaysShow' })
+  else if (id === 'openGmail') ccPanel.post({ type: 'openGmail' })
 }
 
 function toggleDetails(anchor) {
@@ -347,6 +377,7 @@ function onHost(m) {
   if (!win) return
   if (m.type === 'asset' && typeof m.id === 'string' && typeof m.dataUrl === 'string') {
     win.assets.set(m.id, m.dataUrl)
+    win.hidden.delete(m.id)
     win.doc.setAsset(m.id, m.dataUrl)
     for (const f of win.originals.values()) f.setAsset(m.id, m.dataUrl)
   } else if (m.type === 'images') {
@@ -360,6 +391,5 @@ function onHost(m) {
     setLine(win.status, typeof m.status === 'string' ? m.status : '')
   } else if (m.type === 'read' && typeof m.unread === 'boolean') {
     win.s.unread = m.unread
-    showUnread(m.unread)
   }
 }

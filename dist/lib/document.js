@@ -15,7 +15,7 @@
 //
 // The mail layout (0.6.0, `o.mail`, the window's): the subject
 // as the page's h1, then each message as a `mail-msg` with its own header row (`mail-head`: avatar
-// initials, sender name and address, "to …", the time at the right with an Unread chip under it),
+// initials, sender name and address, "to …", the time at the right; no Unread chip: ✓ / ◉ say it),
 // no card and no tint on unread mail (the overlay is neutral; the source's colour is the toolbar's).
 // The remote-images bar (`o.images`) comes under the subject. Remote pictures are placeholders the page
 // fills later (sanitize.js), so a mail's html does not depend on whether its pictures were loaded: buildCards
@@ -29,6 +29,8 @@ const { compactMessage, parseAddressList, displayName } = require('./model')
 const { partKey } = require('./images')
 const { stamp, cut } = require('./util')
 
+const QUOTE_FOLD = '<details><summary>Quoted text</summary>'
+const MAIL_QUOTE_FOLD = '<details><summary>··· quoted text</summary>'
 const REMOTE_BAR_PART = 'images-bar' // the bar's data-part: hidden by update() once the pictures are in
 const ACTION_SHOW = 'show-images'
 const ACTION_ALWAYS = 'always-sender'
@@ -91,6 +93,7 @@ function labelNames(ids, names = {}) {
  * @param {object} [o.built] buildCards' answer for these options, when the host already built it
  * @param {boolean} [o.fold] with o.mail (the mail window): the newest message in full, the earlier ones one line each
  *   (a `details` that opens in place), the newest one's Unread chip and "to …" as parts the page finds
+ * @param {string} [o.me] the account's address, lower case: its messages are "You", it is "you" among the recipients
  * @param {boolean} [o.original] with o.mail: each message's original (the window's Original view) in `originals`, and the markers that place it (`data-reader`, `data-original`)
  * @returns {{ html: string, aside?: string, omitted: number, remoteImages: number, remote: object[], originals: { id: string, html: string }[] }}
  */
@@ -137,7 +140,7 @@ function threadDocument(o) {
   if (tail) parts.push(tail)
   const out = { html: parts.join('\n'), omitted, remoteImages, remote: built.remote, originals }
   if (o.aside) {
-    out.aside = threadDetails(facts, o.url, o.labels)
+    out.aside = o.mail ? mailDetails(facts, o.labels, o.me, o.now) : threadDetails(facts, o.url, o.labels)
     if (o.asideTail && out.aside.length + o.asideTail.length <= ASIDE_MAX) out.aside += o.asideTail
   }
   return out
@@ -158,7 +161,7 @@ function buildCards(o) {
   const cards = msgs.map((raw, i) => {
     // `o.fold` (the mail window): the newest message in full, each earlier one a line that opens in place.
     const fold = o.mail && o.fold ? (i < msgs.length - 1 ? 'earlier' : 'newest') : null
-    const r = messageCard(raw, facts[i], assets, o.bodies, { mail: Boolean(o.mail), remote: o.remote, now: o.now, original: o.mail && o.original ? `m${i + 1}` : null, fold })
+    const r = messageCard(raw, facts[i], assets, o.bodies, { mail: Boolean(o.mail), remote: o.remote, now: o.now, original: o.mail && o.original ? `m${i + 1}` : null, fold, me: o.me })
     remoteImages += r.remoteImages
     for (const x of r.remote) if (!remote.has(x.id)) remote.set(x.id, { ...x, messageId: String(raw.id), address: facts[i].address })
     originals.push(r.original || null)
@@ -197,17 +200,34 @@ function initials(name, address) {
   return first ? first.toUpperCase() : '?'
 }
 
-/** "Today 09:09" for a time of today, else the date and time (stamp). */
+const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+
+/**
+ * A message's time as a person says it: "Today 09:09", "Yesterday 18:06", "Mon 16:05" within the week, "Nov 30, 18:06"
+ * this year, "Nov 30, 2025" before. Calendar days in the host's time zone (a day across a clock change is 23 or 25
+ * hours, hence the rounding). Without `now`, the plain stamp.
+ */
 function when(ms, now) {
   if (!ms) return ''
   const t = stamp(ms)
-  return now && stamp(now).slice(0, 10) === t.slice(0, 10) ? `Today ${t.slice(11)}` : t
+  if (!now) return t
+  const d = new Date(ms)
+  const n = new Date(now)
+  const day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime()
+  const days = Math.round((day(n) - day(d)) / 86400000)
+  const hm = t.slice(11)
+  if (days === 0) return `Today ${hm}`
+  if (days === 1) return `Yesterday ${hm}`
+  if (days > 1 && days < 7) return `${DAYS[d.getDay()]} ${hm}`
+  const date = `${MONTHS[d.getMonth()]} ${d.getDate()}`
+  return d.getFullYear() === n.getFullYear() ? `${date}, ${hm}` : `${date}, ${d.getFullYear()}`
 }
 
-/** The names of an address header for "to …": at most `max`, the rest counted. */
-function names(header, max = 4) {
+/** The names of an address header for "to …": at most `max`, the rest counted; the account itself is "you". */
+function names(header, max = 4, me = '') {
   const list = parseAddressList(header)
-  const shown = list.slice(0, max).map((a) => esc(displayName(a)))
+  const shown = list.slice(0, max).map((a) => (me && a.address === me ? 'you' : esc(displayName(a))))
   if (list.length > max) shown.push(`+${list.length - max}`)
   return shown.join(', ')
 }
@@ -245,6 +265,9 @@ function messageCard(raw, m, assets, bodies, x = {}) {
     body = textToHtml(plain)
   }
   if (!body.trim()) body = m.snippet ? `<p>${esc(m.snippet)}</p>` : '<p><em>(no text)</em></p>'
+  // The mail window folds quoted history under a small "··· quoted text" (sanitize.js writes this exact fold; the
+  // text Claude gets keeps its own words).
+  if (x.mail) body = body.split(QUOTE_FOLD).join(MAIL_QUOTE_FOLD)
 
   // The original (x.original: its id, the window's Original view): the mail's own HTML and CSS,
   // in the original mode (sanitize.js sanitizeOriginal). None without an HTML part, with CSS over the
@@ -267,23 +290,28 @@ function messageCard(raw, m, assets, bodies, x = {}) {
   }
 
   if (x.mail) {
-    const files = attachmentsHtml(raw, w, used, assets)
-    const name = m.from || m.address || 'unknown'
+    const files = attachmentsHtml(raw, w, used, assets, true)
+    // The account's own messages are "You" (the mail window speaks to the person), with the address beside it.
+    const own = Boolean(x.me && m.address === x.me)
+    const name = own ? 'You' : m.from || m.address || 'unknown'
     const from = `<div class="mail-from"><span class="mail-name">${esc(name)}</span>${m.address && m.address !== name ? `<span class="mail-addr">${esc(m.address)}</span>` : ''}</div>`
-    const to = [m.to ? `to ${names(m.to)}` : '', m.cc ? `cc ${names(m.cc)}` : ''].filter(Boolean).join(' · ')
-    // The newest message of a folded thread always carries its Unread chip, as a part the page shows or hides by
-    // the thread's read state (Mark read / unread while the window is open): the text stays the same, so the
-    // notes' anchors do too. Its "to …" is a part the page opens the details from.
+    // "to you, Tom Okafor, +1 cc": the names of To, the Cc only counted (the details popover lists them).
+    const ccCount = m.cc ? parseAddressList(m.cc).length : 0
+    const to = [m.to ? names(m.to, 4, x.me) : '', ccCount ? `+${ccCount} cc` : ''].filter(Boolean).join(', ')
+    // No Unread chip (✓ / ◉ in the header say the read state). The newest message's "to …" is a part the page opens
+    // the details from.
     const newest = x.fold === 'newest'
-    const chip = newest ? '<br><span class="mail-chip" data-part="unread">Unread</span>' : m.unread ? '<br><span class="mail-chip">Unread</span>' : ''
-    const time = `<div class="mail-when">${esc(when(m.at, x.now))}${chip}</div>`
-    const toLine = to ? `<div class="mail-to"${newest ? ' data-part="recipients"' : ''}>${to}</div>` : ''
+    const time = `<div class="mail-when">${esc(when(m.at, x.now))}</div>`
+    const toLine = to ? `<div class="mail-to"${newest ? ' data-part="recipients"' : ''}>to ${to}</div>` : ''
+    // The avatar's title is the address: the page colours each person's avatar by it (the same in every copy).
+    const avatar = (tag) => `<${tag} class="mail-avatar"${m.address ? ` title="${esc(m.address)}"` : ''}>${esc(initials(name, m.address))}</${tag}>`
     if (x.fold === 'earlier') {
-      // One line (avatar, name, the start of the text, time) that opens in place: a details, no script.
-      const line = `<summary class="mail-head"><span class="mail-avatar">${esc(initials(m.from, m.address))}</span><span class="mail-who"><span class="mail-name">${esc(name)}</span> <span class="mail-to">${esc(cut(m.snippet || '', 160))}</span></span><span class="mail-when">${esc(when(m.at, x.now))}${m.unread ? ' <span class="mail-chip">Unread</span>' : ''}</span></summary>`
-      return { html: `<details class="mail-msg">${line}\n${toLine}<div class="mail-body">${body}</div>${original ? '<!--original-->' : ''}${files ? `\n${files}` : ''}</details>`, remoteImages, remote, original }
+      // One line (avatar, name, the start of the text, time) that opens in place: a details, no script. Open, it is
+      // the same line (the page hides the start of the text) over the body: no "to …" and no chip.
+      const line = `<summary class="mail-head">${avatar('span')}<span class="mail-name">${esc(name)}</span><span class="mail-to">${esc(cut(m.snippet || '', 160))}</span><span class="mail-when">${esc(when(m.at, x.now))}</span></summary>`
+      return { html: `<details class="mail-msg">${line}\n<div class="mail-body">${body}</div>${original ? '<!--original-->' : ''}${files ? `\n${files}` : ''}</details>`, remoteImages, remote, original }
     }
-    const head = `<div class="mail-head"><div class="mail-avatar">${esc(initials(m.from, m.address))}</div><div class="mail-who">${from}${toLine}</div>${time}</div>`
+    const head = `<div class="mail-head">${avatar('div')}<div class="mail-who">${from}${toLine}</div>${time}</div>`
     return { html: `<div class="mail-msg">${head}\n<div class="mail-body">${body}</div>${original ? '<!--original-->' : ''}${files ? `\n${files}` : ''}</div>`, remoteImages, remote, original }
   }
 
@@ -299,18 +327,25 @@ function messageCard(raw, m, assets, bodies, x = {}) {
  * picture that the body does not show is a figure; every other one (and a picture over the
  * budget) is its name and size. No download links in v1 (design "Left out of v1").
  */
-function attachmentsHtml(raw, w, used, assets) {
+function attachmentsHtml(raw, w, used, assets, mail = false) {
   const items = []
   for (const img of w.images) {
     if (img.cid && used.has(img.cid)) continue
     const asset = assets.get(partKey({ messageId: String(raw.id), partId: img.partId }))
     const meta = [fmtSize(img.size)].filter(Boolean).join(' · ')
     if (asset) items.push(`<li><figure><img data-asset="${esc(asset)}" alt="${esc(img.name)}" title="${esc(img.name)}"><figcaption>${esc(img.name)}${meta ? ` · ${esc(meta)}` : ''}</figcaption></figure></li>`)
-    else if (!img.inline || !img.cid) items.push(`<li>${esc(img.name)}${meta ? ` · ${esc(meta)}` : ''}</li>`)
+    else if (!img.inline || !img.cid) items.push(file(img.name, meta))
   }
-  for (const f of w.files) items.push(`<li>${esc(f.name)}${f.size ? ` · ${esc(fmtSize(f.size))}` : ''}</li>`)
+  for (const f of w.files) items.push(file(f.name, f.size ? fmtSize(f.size) : ''))
   if (!items.length) return ''
+  // The mail window: a row of 📎 chips (name, the size small and grey), no heading.
+  if (mail) return `<ul class="attachment-list">${items.join('')}</ul>`
   return `<div class="meta">Attachments (${items.length})</div><ul class="attachment-list">${items.join('')}</ul>`
+
+  function file(name, size) {
+    if (mail) return `<li>📎 ${esc(name)}${size ? ` <span class="muted">${esc(size)}</span>` : ''}</li>`
+    return `<li>${esc(name)}${size ? ` · ${esc(size)}` : ''}</li>`
+  }
 }
 
 /** People of a To / Cc header as name chips, at most `max`, the rest counted. */
@@ -347,6 +382,33 @@ function threadDetails(facts, url, labelMap) {
   return html
 }
 
+const MAIL_DETAILS_SKIP = new Set(['UNREAD', 'SENT', 'DRAFT'])
+
+/**
+ * The mail window's details popover (`aside` with o.mail): a compact list of the shown (newest) message, From with
+ * its address, To, Cc, Date, the labels, and how many messages the thread has. Plain text, no chips; at most 12 names
+ * a header, the rest counted, so it stays far under ASIDE_MAX.
+ */
+function mailDetails(facts, labelMap, me = '', now = 0) {
+  const m = facts[facts.length - 1] || {}
+  const row = (label, value) => (value ? `<dt>${esc(label)}</dt><dd>${value}</dd>` : '')
+  const own = Boolean(me && m.address === me)
+  const name = own ? 'You' : m.from || ''
+  const from = name && m.address && name !== m.address ? `${esc(name)} &lt;${esc(m.address)}&gt;` : esc(m.address || name)
+  // Unread, Sent and Draft are not where the thread is filed (✓ / ◉ say the read state; Sent is the person's own reply).
+  const labels = labelNames([...new Set(facts.flatMap((f) => f.labels || []))].filter((id) => !MAIL_DETAILS_SKIP.has(id)), labelMap).map((l) => esc(l.name)).join(' · ')
+  return [
+    '<dl class="facts">',
+    row('From', from),
+    row('To', m.to ? names(m.to, 12, me) : ''),
+    row('Cc', m.cc ? names(m.cc, 12, me) : ''),
+    row('Date', esc(when(m.at, now))),
+    row('Labels', labels),
+    row('Thread', facts.length > 1 ? `${facts.length} messages` : ''),
+    '</dl>',
+  ].join('')
+}
+
 /** The header card for our own reader page (no details column there). */
 function headerCard(title, facts, labelMap) {
   const latest = facts[facts.length - 1] || {}
@@ -355,4 +417,4 @@ function headerCard(title, facts, labelMap) {
   return `<div class="card"><h1>${esc(title || '(no subject)')}</h1>\n<div class="meta">${meta.join(' · ')}</div></div>`
 }
 
-module.exports = { threadDocument, buildCards, threadDetails, messageCard, imagesBar, initials, when, labelNames, fmtSize, HTML_MAX_BYTES, SYSTEM_LABELS, REMOTE_BAR_PART, ACTION_SHOW, ACTION_ALWAYS }
+module.exports = { threadDocument, buildCards, threadDetails, mailDetails, messageCard, imagesBar, initials, when, labelNames, fmtSize, HTML_MAX_BYTES, SYSTEM_LABELS, REMOTE_BAR_PART, ACTION_SHOW, ACTION_ALWAYS }

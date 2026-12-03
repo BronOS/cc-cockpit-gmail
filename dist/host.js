@@ -680,6 +680,21 @@ function start(ctx, io = {}) {
    * and Always show by what its copy may do (projectFor). `remote` in the answer is what is left for a Show
    * images press: `{ rest, room, address }`.
    */
+  const MAX_HIDDEN_IDS = 300
+
+  /**
+   * What the mail window shows of a read thread: the thread itself, or for an alert group its newest thread only (the
+   * window shows one mail; Discuss and Ask still get every thread read, through `win.t`). The title is the newest
+   * message's own subject ("Re: …" kept, an alert's "[FIRING:2] …"), with no note above the mail.
+   */
+  function windowThread(t) {
+    const last = t.messages[t.messages.length - 1]
+    const messages = t.alert && last && last.threadId ? t.messages.filter((m) => m.threadId === last.threadId) : t.messages
+    const facts = messages.map(compactMessage)
+    const newest = [...facts].reverse().find((m) => m.subject)
+    return { ...t, messages, title: newest ? newest.subject : t.title, note: '' }
+  }
+
   async function threadView(t) {
     const pics = t.messages.flatMap((m) => walkMessage(m).images.map((i) => ({ ...i, messageId: String(m.id), at: Number(m.internalDate) || 0 })))
     const { wanted } = selectImages(pics, {})
@@ -708,7 +723,8 @@ function start(ctx, io = {}) {
     const remoteAssets = remoteLoad ? (await remoteLoad).assets : []
     const loadedIds = new Set(remoteAssets.map((a) => a.id))
     assets = [...assets, ...remoteAssets]
-    const opts = { title: t.title, messages: t.messages, assets: byKey, bodies: t.bodies, url: t.url, labels: await labelNames(t.messages), note: t.note, mail: true, fold: true, original: true, now: now(), remote: { loaded: (id) => loadedIds.has(id) } }
+    const me = String((S.cache && S.cache.account) || '').toLowerCase()
+    const opts = { title: t.title, messages: t.messages, assets: byKey, bodies: t.bodies, url: t.url, labels: await labelNames(t.messages), note: t.note, mail: true, fold: true, original: true, now: now(), me, remote: { loaded: (id) => loadedIds.has(id) } }
     const built = buildCards(opts)
     const rest = byWeight(built.remote.filter((r) => !loadedIds.has(r.id)))
     // The bar's Always show names the newest sender whose pictures wait (buildCards lists oldest first).
@@ -716,7 +732,12 @@ function start(ctx, io = {}) {
     const address = waiting.length ? emailAddress(waiting[waiting.length - 1].address) || '' : ''
     const doc = threadDocument({ ...opts, built, aside: true, images: { actions: false, address } })
     const left = { count: Math.max(0, MAX_ASSETS - assets.length), chars: Math.max(0, MAX_TOTAL_CHARS - assets.reduce((n, a) => n + a.dataUrl.length, 0)) }
-    return { html: doc.html, aside: doc.aside || '', assets, remote: { rest, room: left, address }, originals: doc.originals || [] }
+    // Whether the newest message is a designed mail (its Original's markup): the window's default view goes by it.
+    const newest = (doc.originals || []).find((o) => o.id === `m${t.messages.length}`)
+    // The ids of the pictures that wait, for the page's "picture hidden" blocks in the sender's design (minor ones,
+    // a logo or a spacer, stay invisible as before).
+    const hidden = waiting.map((r) => r.id).slice(0, MAX_HIDDEN_IDS)
+    return { html: doc.html, aside: doc.aside || '', assets, remote: { rest, room: left, address }, originals: doc.originals || [], designed: Boolean(newest && V.designedMail(newest.html)), hidden }
   }
 
   // ---- remote pictures (0.6.0; lib/remote.js has the fetch and its address rules) ----
@@ -998,11 +1019,15 @@ function start(ctx, io = {}) {
    * notes), then ↗ and ⋯ as icons at the right (core places the item buttons ✓ / ◉ before them). An older app
    * ignores `slot` and shows the labels in its own order.
    */
+  const MAIL_LABEL = '✉ The mail'
+
   function windowButtons(w) {
     const n = w.noteCount || 0
     return [
-      ...(w.issueKey ? [{ id: 'issue', label: cut(`Issue ${w.issueKey}`, 40), slot: 'start' }] : []),
-      { id: 'ask', label: n > 0 ? `Ask · ${n} note${n === 1 ? '' : 's'}` : 'Ask' },
+      // A Jira mail's switch: two adjoining start buttons (an app that draws them as one control does), this side
+      // ("The mail") pressed. Jira's window draws the same pair with its side pressed.
+      ...(w.issueKey ? [{ id: 'issue', label: cut(`◆ Issue ${w.issueKey}`, 40), slot: 'start' }, { id: 'mail', label: MAIL_LABEL, slot: 'start', pressed: true }] : []),
+      { id: 'ask', label: n > 0 ? `✦ Ask · ${n} note${n === 1 ? '' : 's'}` : '✦ Ask', ...(w.askOpen ? { pressed: true } : {}) },
       { id: 'open-gmail', label: 'Open in Gmail', icon: 'open-external', slot: 'icon' },
       { id: 'more', label: 'More: view and pictures', icon: 'icons/more.svg', slot: 'icon' },
     ]
@@ -1026,8 +1051,8 @@ function start(ctx, io = {}) {
       handle = ctx.overlay.start({
         kind: 'html',
         file: 'panels/thread.html',
-        // The row's subject: the thread is not read yet, and an overlay cannot be retitled.
-        title: cut(oneLine(v.title || ''), 100) || 'Mail',
+        // The header names the source (the mail's subject is the page's heading, so it is not shown twice).
+        title: rowId(id) && rowId(id).alert ? '▲ Gmail · alert group' : '✉ Gmail',
         size: 'large',
         ...(type ? { type } : {}),
         // Core's notes and Ask (app 0.28.0); an older app ignores the key and the page goes without them.
@@ -1060,6 +1085,8 @@ function start(ctx, io = {}) {
       })
       handle.onButton('ask', (from) => openDrawer(win, from))
       handle.onButton('more', (from) => openMenu(win, from))
+      // The switch's pressed half: this window is the mail already.
+      handle.onButton('mail', () => {})
       // Returned, not dropped: the app keeps the clicking view on the work while the handler's promise is pending.
       handle.onButton('issue', (from) => swapToIssue(win, from).catch((e) => ctx.log.warn(`issue ${win.key}: ${e && e.message ? e.message : e}`)))
     }
@@ -1135,11 +1162,13 @@ function start(ctx, io = {}) {
     win.page.loading()
     let t
     let v
+    let shown
     try {
       t = await loadThread(win.id)
       if (!current()) return
       await loadSenders()
-      v = await threadView(t)
+      shown = windowThread(t)
+      v = await threadView(shown)
     } catch (e) {
       if (current()) {
         const msg = oneLine(e && e.message ? e.message : String(e))
@@ -1156,7 +1185,10 @@ function start(ctx, io = {}) {
     })
     // The view a mail with an original opens in: the person's last choice for the sender, else the setting.
     const sender = threadSender(t)
-    const view = v.originals.length ? V.viewFor(await loadViews(), sender, S.app.defaultView) : 'reader'
+    const stored = await loadViews()
+    const view = v.originals.length ? V.viewFor(stored, sender, S.app.defaultView, v.designed) : 'reader'
+    // The ⋯ menu says whether the owner's pick for this sender is kept already ("Remembered for this sender").
+    const remembered = Boolean(sender && stored.some(([a]) => a === sender.toLowerCase()))
     if (!current()) return
     win.t = t
     win.text = cut(readableText({ subject: t.title, messages: t.messages, url: t.url, note: t.note, bodies: t.bodies }), 400000)
@@ -1169,7 +1201,7 @@ function start(ctx, io = {}) {
     }
     win.state = {
       key: win.key,
-      title: t.title,
+      title: shown.title,
       html: v.html,
       aside: v.aside,
       assets: v.assets,
@@ -1184,6 +1216,9 @@ function start(ctx, io = {}) {
       unread: t.unreadThreads.length > 0,
       // The address the remembered view is kept for (the ⋯ menu names it).
       sender,
+      remembered,
+      // The pictures that wait, by id: the sender's design shows each as a "picture hidden" block until it loads.
+      hidden: v.hidden,
     }
     // The links a click may open are the mail's and the details column's (makePage checks every click against this).
     win.page.set(win.state, { document: `${v.html}\n${v.aside}` })
@@ -1197,7 +1232,7 @@ function start(ctx, io = {}) {
   function projectFor(state, from) {
     if (!state || typeof state !== 'object') return state
     const images = state.images ? { show: writer(from), always: isOwner(from) && state.images.address ? state.images.address : '' } : null
-    return { ...state, images, keepView: isOwner(from) }
+    return { ...state, images, keepView: isOwner(from), remembered: isOwner(from) && state.remembered === true }
   }
 
   /**
@@ -1242,6 +1277,19 @@ function start(ctx, io = {}) {
         return void showImages(win, from, true).catch(log('always show'))
       case 'view':
         return void keepView(win, m.view, from).catch(log('view'))
+      case 'openGmail': {
+        // The ⋯ menu's Open in Gmail: as the header's ↗, for the copies that have one (owner and write).
+        if (!writer(from)) return
+        const url = threadLink(win.id)
+        if (url) void openFor(url, from)
+        return
+      }
+      case 'drawer':
+        // The page's drawer opened or closed: Ask is drawn pressed while it is open. The header is one for every
+        // view, so it follows the view that changed its drawer last (read copies have no Ask).
+        if (!writer(from) || typeof m.open !== 'boolean' || win.askOpen === m.open) return
+        win.askOpen = m.open
+        return void setWindowButtons(win)
     }
   }
 
@@ -1312,6 +1360,7 @@ function start(ctx, io = {}) {
     const before = V.cleanViews(await store.get(V.VIEWS_KEY))
     const next = V.chooseView(before, win.sender, view)
     if (next !== before) await store.set(V.VIEWS_KEY, next)
+    if (win.state) win.state.remembered = true
   }
 
   /**
@@ -1474,7 +1523,7 @@ function start(ctx, io = {}) {
       return close && CLOSING_ACTIONS.has(action) ? { close: true } : undefined
     }
     const out = item.actions.filter((a) => a.id !== 'open').map((a) => ({ id: a.id, label: a.label, ...(ITEM_ICONS[a.id] ? { icon: ITEM_ICONS[a.id], slot: 'icon' } : {}), run: (overlay) => run(a.id, overlay) }))
-    if (viaJira) out.unshift({ id: 'mail', label: 'The mail', slot: 'start', run: async (overlay, from) => showMail(item.id, still(overlay).viaJira, from) })
+    if (viaJira) out.unshift({ id: 'mail', label: MAIL_LABEL, slot: 'start', run: async (overlay, from) => showMail(item.id, still(overlay).viaJira, from) })
     return out
   }
 

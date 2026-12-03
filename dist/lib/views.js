@@ -24,12 +24,48 @@ function cleanViews(raw) {
   return [...out].slice(-MAX_VIEW_SENDERS)
 }
 
-/** The view a mail from `address` opens in: the person's choice for it, else the setting's default. */
-function viewFor(stored, address, dflt = 'original') {
+/**
+ * The view a mail from `address` opens in: the person's choice for it, else the setting's default. The default
+ * `auto` (the setting's own default) goes by the mail: a designed one (designedMail) as its sender made it, a plain
+ * one as simple text.
+ */
+function viewFor(stored, address, dflt = 'auto', designed = false) {
   const a = String(address || '').toLowerCase()
   const hit = a ? stored.find(([x]) => x === a) : null
   if (hit) return hit[1]
-  return dflt === 'reader' ? 'reader' : 'original'
+  if (dflt === 'reader' || dflt === 'original') return dflt
+  return designed ? 'original' : 'reader'
+}
+
+// White or no background is how a mail client writes a plain mail; any other colour is a design.
+const PLAIN_BACKGROUND = /^(?:transparent|none|inherit|initial|unset|white|#fff|#ffffff|rgba?\(\s*255\s*,\s*255\s*,\s*255\s*(?:,\s*[\d.]+\s*)?\))(?![\w#-])/i
+
+/**
+ * Whether a message's HTML is a designed mail (a newsletter, a receipt, a service's notice with its own layout) rather
+ * than a conversation written in a mail client: layout tables (two or more, or one set to a page's width or marked as
+ * presentation), a background colour or picture, or a picture of its own (not a small logo or a spacer: under 200 px
+ * wide or under 100 px tall). A guess from the markup: a wrong one costs a ⋯ click, and the person's pick for the
+ * sender is kept. Only the markup is read (the Original's sanitized HTML), never a remote resource.
+ */
+function designedMail(html) {
+  const s = String(html || '')
+  if (!s) return false
+  if ((s.match(/<table\b/gi) || []).length >= 2) return true
+  for (const t of s.match(/<table\b[^>]*>/gi) || []) {
+    const w = /\bwidth\s*=\s*["']?(\d+)(%?)/i.exec(t)
+    if (w && (w[2] ? Number(w[1]) >= 90 : Number(w[1]) >= 400)) return true
+    if (/\brole\s*=\s*["']?presentation/i.test(t)) return true
+  }
+  if (/\bbgcolor\s*=/i.test(s) || /\bbackground\s*=/i.test(s)) return true
+  for (const m of s.matchAll(/background(?:-color|-image)?\s*:\s*([^;"'}]*)/gi)) {
+    if (!PLAIN_BACKGROUND.test(m[1].trim())) return true
+  }
+  for (const img of s.match(/<img\b[^>]*>/gi) || []) {
+    const w = /\bwidth\s*=\s*["']?(\d+)/i.exec(img)
+    const h = /\bheight\s*=\s*["']?(\d+)/i.exec(img)
+    if ((!w || Number(w[1]) >= 200) && (!h || Number(h[1]) >= 100)) return true
+  }
+  return false
 }
 
 /** The list with `address`'s choice set (moved to the newest end), bounded; the same list for a bad input. */
@@ -39,4 +75,4 @@ function chooseView(stored, address, view) {
   return cleanViews([...stored.filter(([x]) => x !== a), [a, view]])
 }
 
-module.exports = { cleanViews, viewFor, chooseView, VIEWS, VIEWS_KEY, MAX_VIEW_SENDERS }
+module.exports = { cleanViews, viewFor, designedMail, chooseView, VIEWS, VIEWS_KEY, MAX_VIEW_SENDERS }

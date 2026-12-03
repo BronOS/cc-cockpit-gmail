@@ -86,7 +86,7 @@ function readAppSettings(a) {
   if (parsed && parsed.error) problems.push(`imageProxy: ${parsed.error}; remote pictures are not loaded until it is fixed`)
   else proxy = parsed
   // The view a mail opens in when its sender has no choice of the person's yet (views.js).
-  const defaultView = s.defaultView === 'reader' ? 'reader' : 'original'
+  const defaultView = s.defaultView === 'reader' || s.defaultView === 'original' ? s.defaultView : 'auto'
   return { remoteImages: s.remoteImages === 'always' ? 'always' : 'ask', proxy, proxyBroken: Boolean(parsed && parsed.error), problems, defaultView }
 }
 

@@ -625,7 +625,9 @@ test('alert groups on: act open opens the group the way its row does (all its th
   const o = b.ctx.overlays[b.ctx.overlays.length - 1]
   o.connect(OWNER)
   await until(() => kitView(o, 'c-owner').phase === 'ready')
-  assert.match(kitView(o, 'c-owner').state.html, /2 threads of this alert/)
+  // One mail on the page: the group's newest (its thread only), under its own subject.
+  assert.match(kitView(o, 'c-owner').state.html, /^<h1>\[RESOLVED|^<h1>\[FIRING/)
+  assert.doesNotMatch(kitView(o, 'c-owner').state.html, /threads of this alert/)
   assert.deepEqual(o.spec.type, { name: 'inbox-item', data: { source: 'bronos.gmail', id: 'alert:HighCPU' } })
   await b.h.writesIdle()
   await b.h.stop()

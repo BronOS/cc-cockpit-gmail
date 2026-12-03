@@ -14,12 +14,16 @@
     <script src="/__sdk/panel.js"></script>
     <script src="../vendor/cc-kit/dist/cc-kit.js"></script>
     <script src="threadlogic.js" defer></script>
+    <script src="hidden-picture.js" defer></script>
     <script src="thread.js" defer></script>
     <style>
       html, body { height: 100%; }
       body { margin: 0; font: 13px/1.5 system-ui, sans-serif; background: var(--cc-bg); color: var(--cc-fg); }
       #scroll { height: 100%; overflow-y: auto; }
-      /* The column: the mail at a readable width, centred; the drawer lies over the right edge without a reflow. */
+      /* The drawer (the kit's, 380 px at the right edge) pushes the column: the mail reflows beside it and is never
+        under it. Under 700 px the drawer takes the whole width, so there is nothing to push. */
+      @media (min-width: 700px) { body.drawer-open #scroll { margin-right: 380px; } }
+      /* The column: the mail at a readable width, centred. */
       #col { position: relative; max-width: 720px; margin: 0 auto; padding: 18px 28px 56px; box-sizing: border-box; }
       .muted { color: var(--cc-fg-muted); }
       button { font: inherit; color: inherit; background: var(--cc-bg-menu); border: 1px solid var(--cc-border); border-radius: 6px; padding: 3px 10px; cursor: pointer; }
@@ -31,26 +35,46 @@
       /* The mail: the subject as the page's heading, a reading face for the body (Simple text). */
       /* The column's own padding is the mail's margin: the kit document adds none at the sides, so a 600 px
         newsletter (the common width) fits the frame without a sideways scroll (720 - 56 - 2 - the frame's 40). */
-      #col .cc-kit-doc.mail { padding: 24px 0 48px; }
+      #col .cc-kit-doc.mail { padding: 24px 0 0; }
       #col .cc-kit-doc.mail h1 { font-size: 21px; line-height: 1.3; margin: 0 0 14px; font-weight: 650; }
       #col .cc-kit-doc.mail .mail-body { font: 15px/1.65 Charter, "Iowan Old Style", Georgia, serif; }
-      #col .cc-kit-doc.mail .mail-chip { font-weight: 600; }
+      /* The sender block: no rules above or below it; the space around it sets it apart. */
+      #col .cc-kit-doc.mail div.mail-msg { border-top: 0; margin-top: 0; padding-top: 0; }
+      #col .cc-kit-doc.mail .mail-head { border-top: 0; border-bottom: 0; }
+      #col .cc-kit-doc.mail .mail-avatar { color: #10131a; font-weight: 700; }
+      /* Quoted history and the sender's footer fold under a small pill. */
+      #col .cc-kit-doc.mail .mail-body details { margin: 6px 0 0; border: 0; padding: 0; background: none; }
+      #col .cc-kit-doc.mail .mail-body details > summary { list-style: none; display: inline-block; cursor: pointer; font: 12px system-ui, sans-serif; color: var(--cc-fg-subtle); background: var(--cc-surface-2); border: 0; border-radius: 10px; padding: 1px 10px; margin: 0; }
+      #col .cc-kit-doc.mail .mail-body details > summary::-webkit-details-marker { display: none; }
+      #col .cc-kit-doc.mail .mail-body details > summary::before { content: none; }
+      /* Attachments: a row of 📎 chips, the size small and grey. */
+      #col .cc-kit-doc.mail ul.attachment-list { display: flex; flex-wrap: wrap; gap: 8px; list-style: none; padding: 0; margin: 14px 0 0; }
+      #col .cc-kit-doc.mail ul.attachment-list > li { border: 1px solid var(--cc-border-strong); border-radius: 8px; padding: 6px 10px; font-size: 12px; margin: 0; }
+      #col .cc-kit-doc.mail ul.attachment-list .muted { font-size: 11px; color: var(--cc-fg-subtle); margin-left: 4px; }
       /* The recipients line of the newest message opens the details: dashed, like a link that is not one. */
       .opens-details { cursor: pointer; border-bottom: 1px dashed var(--cc-border-strong); display: inline-block; }
       .opens-details::after { content: " ▾"; }
       .opens-details:hover { color: var(--cc-fg); }
-      /* Earlier messages of a thread: one line each, opening in place. */
-      #col details.mail-msg { border: 1px solid var(--cc-border); border-radius: 8px; margin: 0 0 8px; padding: 0; }
-      #col details.mail-msg > summary { list-style: none; cursor: pointer; display: flex; gap: 10px; align-items: center; padding: 7px 12px; margin: 0; border-bottom: 0; font-size: 12.5px; font-weight: 400; }
-      #col details.mail-msg > summary .mail-name { font-weight: 600; }
+      /* Earlier messages of a thread: one bordered box, a row each split by a hairline (names in a column, the start
+        of each text aligned), a row opening in place to its text. The rows are siblings in the document, so the box
+        is drawn on them: the first rounds the top, the last the bottom. */
+      #col details.mail-msg { border: 1px solid var(--cc-border); border-top-width: 0; border-radius: 0; margin: 0; padding: 0; background: none; }
+      #col details.mail-msg:not(details.mail-msg + details.mail-msg) { border-top-width: 1px; border-top-left-radius: 8px; border-top-right-radius: 8px; margin-top: 6px; }
+      #col details.mail-msg:not(:has(+ details.mail-msg)) { border-bottom-left-radius: 8px; border-bottom-right-radius: 8px; margin-bottom: 18px; }
+      #col details.mail-msg > summary { list-style: none; cursor: pointer; display: grid; grid-template-columns: 22px 140px minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 8px 12px; margin: 0; border: 0; font-size: 12.5px; font-weight: 400; }
       #col details.mail-msg > summary::-webkit-details-marker { display: none; }
       #col details.mail-msg > summary:hover { background: var(--cc-surface-2); }
-      #col details.mail-msg > summary .mail-avatar { width: 22px; height: 22px; font-size: 10px; flex: none; }
-      #col details.mail-msg > summary .mail-who { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-      #col details.mail-msg > summary .mail-to { color: var(--cc-fg-muted); }
+      #col details.mail-msg > summary .mail-avatar { width: 22px; height: 22px; font-size: 10px; margin: 0; }
+      #col details.mail-msg > summary .mail-name { font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      #col details.mail-msg > summary .mail-to { color: var(--cc-fg-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin: 0; }
       #col details.mail-msg > summary .mail-when { color: var(--cc-fg-subtle); font-size: 11px; white-space: nowrap; }
-      #col details.mail-msg[open] { padding: 0 14px 10px; }
-      #col details.mail-msg[open] > summary { margin: 0 -14px 6px; border-bottom: 1px solid var(--cc-border); }
+      /* Open: the row (avatar, name, time) over the text; the start of the text is not repeated. */
+      #col details.mail-msg[open] { padding: 0 14px 12px; }
+      #col details.mail-msg[open] > summary { margin: 0 -14px; padding: 12px 14px 0; }
+      #col details.mail-msg[open] > summary:hover { background: none; }
+      #col details.mail-msg[open] > summary .mail-name { font-weight: 600; }
+      #col details.mail-msg[open] > summary .mail-to { visibility: hidden; }
+      #col details.mail-msg[open] > .mail-body { margin-top: 8px; }
 
       /* The pictures that wait: one quiet line under the mail, not a bar. */
       .pictures { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin: 14px 0 0; font-size: 12px; color: var(--cc-fg-subtle); }
@@ -67,15 +91,19 @@
       #menu { position: fixed; top: 6px; right: 10px; z-index: 30; min-width: 260px; background: var(--cc-bg-menu); border: 1px solid var(--cc-border-strong); border-radius: 8px; padding: 4px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35); }
       #menu .menu-heading { font-size: 11px; color: var(--cc-fg-subtle); padding: 6px 10px 2px; }
       #menu .menu-note { font-size: 12px; color: var(--cc-fg-muted); padding: 6px 10px; }
-      #menu button { display: flex; gap: 8px; align-items: center; width: 100%; text-align: left; border: 0; background: none; border-radius: 6px; padding: 5px 10px; }
+      #menu .menu-note { font-size: 11px; color: var(--cc-fg-subtle); padding: 0 10px 2px; }
+      #menu hr { border: 0; border-top: 1px solid var(--cc-border); margin: 4px 0; }
+      #menu button { display: flex; justify-content: flex-start; gap: 8px; align-items: center; width: 100%; text-align: left; border: 0; background: none; border-radius: 5px; padding: 6px 10px; }
       #menu button:hover, #menu button:focus-visible { background: var(--cc-surface-3); }
-      /* The chosen view is marked by a dot and bold, not by a colour alone. */
-      #menu button[aria-checked="true"] { font-weight: 700; }
-      #menu .mark { width: 12px; flex: none; }
+      /* The chosen view: an accent ✓ in the check column (a shape, not a shade alone). */
+      #menu .mark { width: 14px; flex: none; color: var(--cc-accent); }
       #details { position: fixed; z-index: 20; min-width: 340px; max-width: 560px; background: var(--cc-bg-menu); border: 1px solid var(--cc-border-strong); border-radius: 8px; padding: 10px 14px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35); font-size: 12px; }
       /* The details reuse the kit's document; inside a popover it needs none of a page's room. */
       #details .cc-kit-doc { padding: 0; max-width: none; margin: 0; }
-      #details .cc-kit-doc dl.facts { padding: 0; margin: 0; border: 0; background: none; }
+      /* A plain compact list: keys in a narrow column, values as text. */
+      #details .cc-kit-doc dl.facts { display: grid; grid-template-columns: 70px 1fr; gap: 4px 10px; padding: 0; margin: 0; border: 0; background: none; font-size: 12px; }
+      #details .cc-kit-doc dl.facts dt { color: var(--cc-fg-subtle); font-size: 12px; font-weight: 400; font-variant: normal; text-transform: none; letter-spacing: 0; margin: 0; padding: 0; }
+      #details .cc-kit-doc dl.facts dd { margin: 0; padding: 0; overflow-wrap: anywhere; }
       #toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); z-index: 40; background: var(--cc-bg-menu); border: 1px solid var(--cc-border-strong); border-radius: 8px; padding: 6px 14px; font-size: 12px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35); }
     </style>
   </head>

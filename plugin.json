@@ -34,12 +34,13 @@
           "defaultView": {
             "type": "string",
             "title": "Mail opens in",
-            "description": "As the sender designed it: the mail's own layout, colours and styles, in a frame that runs no script and loads nothing from the web. Simple text: a clean reading layout, where notes go on the text. The window's ⋯ menu switches a mail; your last choice for a sender is remembered and wins over this. A mail with no HTML, or one too large to show as made, opens in Simple text.",
+            "description": "By the mail: a plain mail (one written in a mail client) as simple text, a designed one (a newsletter, a receipt, a layout with tables, colours or pictures) as the sender designed it. As the sender designed it: the mail's own layout, colours and styles, in a frame that runs no script and loads nothing from the web. Simple text: a clean reading layout, where notes go on the text. The window's ⋯ menu switches a mail; your last choice for a sender is remembered and wins over this. A mail with no HTML, or one too large to show as made, opens in Simple text.",
             "oneOf": [
-              { "const": "original", "title": "As the sender designed it (default)" },
+              { "const": "auto", "title": "By the mail (default)" },
+              { "const": "original", "title": "As the sender designed it" },
               { "const": "reader", "title": "Simple text" }
             ],
-            "default": "original"
+            "default": "auto"
           },
           "imageProxy": {
             "type": "string",

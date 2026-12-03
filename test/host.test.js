@@ -493,11 +493,11 @@ test('Open: the mail window, a perView overlay asked for before the thread is re
   assert.equal(o.spec.kind, 'html')
   assert.equal(o.spec.file, 'panels/thread.html')
   assert.equal(o.spec.size, 'large')
-  // The row's subject (its newest mail's): the thread is not read yet when the window starts.
-  assert.equal(o.spec.title, 'Re: Q4 budget')
+  // The header names the source; the subject is the page's heading.
+  assert.equal(o.spec.title, '✉ Gmail')
   assert.deepEqual(o.spec.notes, { key: `gmail:${T.t1}` })
   assert.deepEqual(o.spec.buttons, [
-    { id: 'ask', label: 'Ask' },
+    { id: 'ask', label: '✦ Ask' },
     { id: 'open-gmail', label: 'Open in Gmail', icon: 'open-external', slot: 'icon' },
     { id: 'more', label: 'More: view and pictures', icon: 'icons/more.svg', slot: 'icon' },
   ])
@@ -506,18 +506,26 @@ test('Open: the mail window, a perView overlay asked for before the thread is re
   assert.equal(v.init.access, 'owner')
   const s = v.state
   assert.equal(s.key, `gmail:${T.t1}`)
-  assert.equal(s.title, 'Q4 budget')
+  // The newest message's own subject, "Re:" kept.
+  assert.equal(s.title, 'Re: Q4 budget')
+  assert.match(s.html, /^<h1>Re: Q4 budget<\/h1>/)
   assert.equal(s.assets.length, 1)
   assert.match(s.assets[0].dataUrl, /^data:image\/png;base64,/)
   assert.ok(s.html.includes(`<img data-asset="${s.assets[0].id}" alt="Acme logo"`))
   assert.ok(!/<script|onclick|javascript:|track\.example/i.test(s.html))
-  assert.match(s.html, /<details><summary>Quoted text<\/summary>/)
+  // Quoted history folds under "··· quoted text"; an attachment is a 📎 chip with its size; the account is "you" / "You".
+  assert.match(s.html, /<details><summary>··· quoted text<\/summary>/)
   assert.match(s.html, /<a href="https:\/\/acme\.com\/deck">the deck<\/a>/)
-  assert.match(s.html, /Q4\.pdf · 178 KB/)
+  assert.match(s.html, /<li>📎 Q4\.pdf <span class="muted">178 KB<\/span><\/li>/)
+  assert.match(s.html, /<span class="mail-name">You<\/span>/)
+  assert.match(s.html, /data-part="recipients">to you, \+1 cc</)
+  // The details: the shown message's sender with its address, plain text, no Unread among the labels.
+  assert.match(s.aside, /^<dl class="facts"><dt>From<\/dt><dd>Ann Smith &lt;ann@acme\.com&gt;<\/dd><dt>To<\/dt><dd>you<\/dd>/)
+  assert.doesNotMatch(s.aside, /Unread|Started|Open in Gmail|class="person"|lozenge|Sent/)
+  assert.match(s.aside, /<dt>Labels<\/dt><dd>Inbox · Important · Finance<\/dd>/)
+  assert.match(s.aside, /<dt>Thread<\/dt><dd>3 messages<\/dd>/)
   assert.match(s.aside, /<dl class="facts">/)
   assert.match(s.aside, /Finance/, 'a user label by its name')
-  assert.match(s.aside, /Open in Gmail/)
-  assert.match(s.aside, /3 \(1 unread\)/)
   assert.equal(s.start, 'end', 'a thread of several mails opens at its newest')
   assert.equal(s.unread, true, 'the sender line shows Unread')
   // Open in Gmail (the header's ↗): the thread's link, in the clicking view's browser.
@@ -551,14 +559,26 @@ test('Ask and ⋯ reach only the clicking view\'s copies; a read view or an unkn
   await h.stop()
 })
 
-test('Open an alert group: its newest threads in one window, a search link in Gmail', async () => {
+test('Open an alert group: one window with its newest mail (that thread only, its own subject), a search link in Gmail; Discuss gets every thread', async () => {
   const { ctx, h } = await signedIn()
   const o = await openWindow(ctx, 'alert:HighCPU', OWNER)
-  assert.match(o.spec.title, /^HighCPU: node1/)
+  assert.equal(o.spec.title, '▲ Gmail · alert group')
   assert.match(o.spec.notes.key, /^gmail:alert:[a-f0-9]{16}$/)
   const s = kitView(o, 'c-owner').state
   assert.equal(s.key, o.spec.notes.key)
-  assert.match(s.html, /2 threads of this alert/)
+  // The newest message of the group and its thread.
+  const all = [fixture('thread-a1.json'), fixture('thread-a2.json')].flatMap((t) => t.messages)
+  const newest = all.reduce((a, m) => (Number(m.internalDate) > Number(a.internalDate) ? m : a))
+  const subject = newest.payload.headers.find((x) => x.name === 'Subject').value
+  const ofThread = all.filter((m) => m.threadId === newest.threadId).length
+  assert.ok(ofThread < all.length, 'the group has another thread')
+  assert.equal(s.title, subject)
+  assert.ok(s.html.startsWith(`<h1>${subject.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}</h1>`))
+  assert.equal((s.html.match(/class="mail-msg"/g) || []).length, ofThread)
+  assert.doesNotMatch(s.html, /threads of this alert/)
+  const discuss = await o.discuss()
+  assert.match(discuss.text, /node1/)
+  assert.match(discuss.text, /node2/)
   o.click('open-gmail', OWNER)
   await until(() => ctx.external.length === 1)
   assert.match(ctx.external[0], /#search\/from%3Aalerts%40example\.com%20subject%3A%22HighCPU%22$/)
@@ -614,7 +634,7 @@ test('a read that fails: the window\'s error page with Try again (the owner\'s);
   assert.equal(kitView(o, 'c-owner').phase, 'failed', 'a guest\'s Try again is not run')
   o.send({ type: 'cc-kit.retry' }, OWNER)
   await until(() => kitView(o, 'c-owner').phase === 'ready')
-  assert.equal(kitView(o, 'c-owner').state.title, 'Q4 budget')
+  assert.equal(kitView(o, 'c-owner').state.title, 'Re: Q4 budget')
   await h.stop()
 })
 
@@ -622,7 +642,7 @@ test('on an old app the page opens and Discuss works', async () => {
   // 0.27.0 (copies, but no notes, Ask or announcements): the window opens for each copy and Discuss answers.
   const a = await signedIn({ oldApp: true })
   const o = await openWindow(a.ctx, T.t1, OWNER)
-  assert.equal(kitView(o, 'c-owner').state.title, 'Q4 budget')
+  assert.equal(kitView(o, 'c-owner').state.title, 'Re: Q4 budget')
   assert.equal(o.ask, undefined, 'no onAsk on that handle, nothing registered')
   assert.match(o.discuss(OWNER).text, /^About the mail "Q4 budget" from Ann Smith/)
   assert.match((await a.ctx.runCli(['status'])).stdout, /without notes and Ask \(they need cc-cockpit 0\.28\.0\)/)
@@ -636,7 +656,7 @@ test('on an old app the page opens and Discuss works', async () => {
   await until(() => kitView(h, undefined).phase === 'ready')
   const v = kitView(h, undefined)
   assert.equal(v.init.access, 'read')
-  assert.equal(v.state.title, 'Q4 budget')
+  assert.equal(v.state.title, 'Re: Q4 budget')
   assert.match(h.discuss().text, /^About the mail "Q4 budget" from Ann Smith/)
   // Read access: no chip action, no Show images, no Always show, the switch not kept; a click is refused.
   assert.equal(v.state.keepView, false)
@@ -907,5 +927,19 @@ test('overlay buttons: a failed Mark read (a Gmail error) shows in the notice an
   assert.match(ctx.lastState().notice.text, /^gmail: /)
   // Still unread, so the button still offers Mark read.
   assert.equal((await provider(info))[0].id, 'markRead')
+  await h.stop()
+})
+
+test('the ⋯ menu\'s Open in Gmail: the thread in Gmail, in the clicking view, for owner and write copies only', async () => {
+  const { ctx, h } = await signedIn()
+  const o = await openWindow(ctx, T.t1, OWNER, READER, WRITER)
+  o.send({ type: 'openGmail' }, READER)
+  o.send({ type: 'openGmail' }, undefined)
+  o.send({ type: 'openGmail' }, WRITER)
+  await until(() => ctx.external.length === 1)
+  await new Promise((r) => setTimeout(r, 10))
+  assert.equal(ctx.external.length, 1)
+  assert.match(ctx.external[0], /^https:\/\/mail\.google\.com\/mail\/.*18f0a1b2c3d4e5f1/)
+  assert.deepEqual(ctx.externalOpts[0], { view: WRITER.view })
   await h.stop()
 })

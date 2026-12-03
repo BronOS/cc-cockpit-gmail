@@ -12,10 +12,12 @@ function pageAccess(access) {
 }
 
 /**
- * The ⋯ menu of one copy: `[{ id, kind: 'heading' | 'radio' | 'action', label, checked? }]`. The view switch only on a
- * mail with an original (a read copy's switch stays in its own copy); the pictures' actions only while some wait, and
- * only those the copy's state offers (the host's projectFor: Show for owner and write, Always for the owner).
- * @param {{ hasOriginal: boolean, sender?: string, picturesWaiting: boolean, images?: { show?: boolean, always?: string } | null }} s
+ * The ⋯ menu of one copy: `[{ id, kind: 'heading' | 'note' | 'radio' | 'action' | 'separator', label, checked? }]`.
+ * The view switch only on a mail with an original (a read copy's switch stays in its own copy), with the line that
+ * says the owner's pick is kept for the sender; the pictures' actions only while some wait, and only those the copy's
+ * state offers (the host's projectFor: Show for owner and write, Always for the owner); Open in Gmail for the copies
+ * with the header's ↗ (owner and write).
+ * @param {{ hasOriginal: boolean, sender?: string, keepView?: boolean, remembered?: boolean, picturesWaiting: boolean, images?: { show?: boolean, always?: string } | null, openGmail?: boolean }} s
  * @param {'original' | 'reader'} view the view shown now
  */
 function menuItems(s, view) {
@@ -24,10 +26,17 @@ function menuItems(s, view) {
     out.push({ id: 'heading', kind: 'heading', label: s.sender ? `Show mail from ${s.sender}` : 'Show this mail' })
     out.push({ id: 'original', kind: 'radio', label: 'As the sender designed it', checked: view === 'original' })
     out.push({ id: 'reader', kind: 'radio', label: 'Simple text', checked: view !== 'original' })
+    if (s.keepView === true && s.sender) out.push({ id: 'kept', kind: 'note', label: s.remembered === true ? 'Remembered for this sender' : 'Your pick is remembered for this sender' })
   }
   const im = s && s.picturesWaiting && s.images && typeof s.images === 'object' ? s.images : null
-  if (im && im.show === true) out.push({ id: 'showImages', kind: 'action', label: 'Show images' })
-  if (im && typeof im.always === 'string' && im.always) out.push({ id: 'alwaysShow', kind: 'action', label: `Always show from ${im.always}` })
+  const pictures = []
+  if (im && im.show === true) pictures.push({ id: 'showImages', kind: 'action', label: 'Show images in this mail' })
+  if (im && typeof im.always === 'string' && im.always) pictures.push({ id: 'alwaysShow', kind: 'action', label: `Always show from ${im.always}` })
+  if (pictures.length) out.push({ id: 'heading', kind: 'heading', label: 'Remote images' }, ...pictures)
+  if (s && s.openGmail === true) {
+    if (out.length) out.push({ id: 'separator', kind: 'separator', label: '' })
+    out.push({ id: 'openGmail', kind: 'action', label: '↗ Open in Gmail' })
+  }
   return out
 }
 
@@ -37,10 +46,10 @@ function barCount(text) {
   return m ? Number(m[1]) : 0
 }
 
-/** The quiet line under a mail whose pictures wait: "4 pictures hidden"; '' for none. */
+/** The quiet line under a mail whose pictures wait: "🖼 4 pictures hidden"; '' for none. */
 function picturesLine(n) {
   if (!Number.isFinite(n) || n <= 0) return ''
-  return `${n} picture${n === 1 ? '' : 's'} hidden`
+  return `🖼 ${n} picture${n === 1 ? '' : 's'} hidden`
 }
 
 /**
@@ -61,7 +70,7 @@ function drawerStep(m, now) {
 /** The toast after a view switch: the owner's is remembered for the sender; anyone else's is this window only. */
 function viewToast(kept, sender, view) {
   const name = view === 'original' ? 'as the sender designed it' : 'as simple text'
-  if (kept && sender) return `Mail from ${sender} will open ${name}.`
+  if (kept && sender) return `Mail from ${sender} opens ${name} from now on`
   return `Shown ${name} in this window only.`
 }
 
@@ -94,9 +103,22 @@ function originalHeight(html) {
   return Math.max(ORIGINAL_MIN_PX, Math.round(ORIGINAL_BASE_PX + lines * ORIGINAL_LINE_PX + breaks * ORIGINAL_BLOCK_PX + pictures))
 }
 
+/**
+ * An avatar's colour, the same for one person in every copy and every window: a hash of the address (or the name)
+ * into a fixed palette of bright colours that dark initials read on. The initials say who it is; the colour only
+ * tells people apart at a glance.
+ */
+const AVATAR_COLOURS = ['#7aa2f7', '#bb9af7', '#9ece6a', '#e0af68', '#7dcfff', '#f7768e', '#73daca', '#ff9e64']
+function avatarColour(key) {
+  const s = String(key || '').trim().toLowerCase()
+  let h = 0
+  for (let i = 0; i < s.length; i++) h = (Math.imul(h, 31) + s.charCodeAt(i)) >>> 0
+  return AVATAR_COLOURS[h % AVATAR_COLOURS.length]
+}
+
 /** How long a toast stays: longer texts (a refusal's reason) longer, at most 8 s. */
 function toastMs(text) {
   return Math.min(8000, 2600 + String(text || '').length * 35)
 }
 
-if (typeof module !== 'undefined' && module.exports) module.exports = { pageAccess, menuItems, barCount, picturesLine, drawerStep, viewToast, originalHeight, toastMs, ORIGINAL_MIN_PX }
+if (typeof module !== 'undefined' && module.exports) module.exports = { pageAccess, menuItems, barCount, picturesLine, drawerStep, viewToast, originalHeight, toastMs, avatarColour, AVATAR_COLOURS, ORIGINAL_MIN_PX }
