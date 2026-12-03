@@ -226,7 +226,8 @@ as its issue in the Jira plugin instead (see "Jira mail").
 The window's header (the app draws it): **Discuss with Claude ▾** (the mail as text to a new Claude tab, or
 ▾ to one that is open), **✦ Ask** (opens the drawer, and shows pressed while it is open; it says how many notes
 the mail has: "✦ Ask · 2 notes"), then on the right ✓ **Mark read** (closes the window) or ◉ **Mark unread** (the window stays,
-with "Marked unread"), ↗ **Open in Gmail** and **⋯**. A Jira mail also has the switch **◆ Issue KEY | ✉ The mail** after the title.
+with "Marked unread"), ↗ **Open in Gmail** and **⋯**. A Jira mail also has the switch **◆ Issue KEY | ✉ The mail** after the title, and its
+Open in Gmail is in **⋯** only.
 
 The mail sits in one column of at most 720 px: the subject, then the newest message in full under its
 sender line (initials on a colour per person, name, address, the time: "Today 10:42", "Yesterday 09:12",

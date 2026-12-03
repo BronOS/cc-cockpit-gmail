@@ -1024,11 +1024,13 @@ function start(ctx, io = {}) {
   function windowButtons(w) {
     const n = w.noteCount || 0
     return [
-      // A Jira mail's switch: two adjoining start buttons (an app that draws them as one control does), this side
-      // ("The mail") pressed. Jira's window draws the same pair with its side pressed.
-      ...(w.issueKey ? [{ id: 'issue', label: cut(`◆ Issue ${w.issueKey}`, 40), slot: 'start' }, { id: 'mail', label: MAIL_LABEL, slot: 'start', pressed: true }] : []),
+      // A Jira mail's switch: two adjoining start buttons, both with a boolean `pressed` (an app draws such a pair as
+      // one control, this side, "The mail", pressed). Jira's window draws the same pair with its side pressed.
+      ...(w.issueKey ? [{ id: 'issue', label: cut(`◆ Issue ${w.issueKey}`, 40), slot: 'start', pressed: false }, { id: 'mail', label: MAIL_LABEL, slot: 'start', pressed: true }] : []),
       { id: 'ask', label: n > 0 ? `✦ Ask · ${n} note${n === 1 ? '' : 's'}` : '✦ Ask', ...(w.askOpen ? { pressed: true } : {}) },
-      { id: 'open-gmail', label: 'Open in Gmail', icon: 'open-external', slot: 'icon' },
+      // The app takes at most 4 opener buttons (an older one refuses the whole list past it), so with the switch ↗
+      // goes: ⋯ has Open in Gmail too.
+      ...(w.issueKey ? [] : [{ id: 'open-gmail', label: 'Open in Gmail', icon: 'open-external', slot: 'icon' }]),
       { id: 'more', label: 'More: view and pictures', icon: 'icons/more.svg', slot: 'icon' },
     ]
   }
@@ -1042,9 +1044,13 @@ function start(ctx, io = {}) {
     }
   }
 
-  /** An overlay's `about`: one line of the subject, at most 200 characters, or null for none. */
+  /**
+   * An overlay's `about`: one line of the subject, at most 200 characters, or null for none. Control characters go
+   * first (a subject can carry them, RFC 2047): the app drops them and refuses an `about` left empty, which would
+   * refuse the whole window.
+   */
   function aboutOf(subject) {
-    const line = typeof subject === 'string' ? subject.replace(/\s+/g, ' ').trim() : ''
+    const line = typeof subject === 'string' ? subject.replace(/[\x00-\x1f\x7f-\x9f]/g, ' ').replace(/\s+/g, ' ').trim() : ''
     return line ? cut(line, 200) : null
   }
 
@@ -1540,7 +1546,8 @@ function start(ctx, io = {}) {
       return close && CLOSING_ACTIONS.has(action) ? { close: true } : undefined
     }
     const out = item.actions.filter((a) => a.id !== 'open').map((a) => ({ id: a.id, label: a.label, ...(ITEM_ICONS[a.id] ? { icon: ITEM_ICONS[a.id], slot: 'icon' } : {}), run: (overlay, from) => run(a.id, overlay, from) }))
-    if (viaJira) out.unshift({ id: 'mail', label: MAIL_LABEL, slot: 'start', run: async (overlay, from) => showMail(item.id, still(overlay).viaJira, from) })
+    // The inactive half of the switch on Jira's window (Jira's "◆ Issue KEY" beside it is pressed).
+    if (viaJira) out.unshift({ id: 'mail', label: MAIL_LABEL, slot: 'start', pressed: false, run: async (overlay, from) => showMail(item.id, still(overlay).viaJira, from) })
     return out
   }
 

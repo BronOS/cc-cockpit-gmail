@@ -464,7 +464,14 @@ function fakeCtx(opts = {}) {
  * page's post. The result waits for `o.close()` (Esc). `opts.noPerView`: an app before overlays in every view
  * (no onConnect); `opts.oldApp`: 0.27.0 (no onAsk, no announce); `opts.overlayRefuse`: main refuses it.
  */
+// Core's cap on an overlay's own buttons (MAX_OVERLAY_BUTTONS): `start` and `setButtons` refuse a longer list.
+const MAX_OVERLAY_BUTTONS = 4
+function capButtons(b) {
+  if (Array.isArray(b) && b.length > MAX_OVERLAY_BUTTONS) throw new Error(`at most ${MAX_OVERLAY_BUTTONS} overlay buttons`)
+}
+
 function fakeOverlay(ctx, opts, spec, list) {
+  capButtons(spec.buttons)
   const o = { spec, posts: [], listeners: [], connects: [], disconnects: [], copies: new Map(), buttonHandlers: {}, buttons: spec.buttons || [], closed: false, focused: 0 }
   list.push(o)
   let close = null
@@ -497,7 +504,7 @@ function fakeOverlay(ctx, opts, spec, list) {
     },
     onMessage: (fn) => (o.listeners.push(fn), () => o.listeners.splice(o.listeners.indexOf(fn) >>> 0, 1)),
     onButton: (id, fn) => ((o.buttonHandlers[id] = fn), () => {}),
-    setButtons: (b) => (o.buttons = structuredClone(b)),
+    setButtons: (b) => (capButtons(b), (o.buttons = structuredClone(b))),
     onDiscuss: (fn) => ((o.discuss = fn), () => {}),
     close() {
       o.close()

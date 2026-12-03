@@ -360,13 +360,13 @@ test('a Jira mail opens the mail window with "Issue KEY": an older Jira, a refus
   const b = await signedIn()
   const o = await openWin(b, ID.mention, OWNER)
   assert.deepEqual(openIssueCalls(b), [])
-  assert.deepEqual(o.buttons[0], { id: 'issue', label: '◆ Issue ABC-2', slot: 'start' })
+  assert.deepEqual(o.buttons[0], { id: 'issue', label: '◆ Issue ABC-2', slot: 'start', pressed: false })
   await b.h.stop()
   // A refusal (Jira's window limit): the mail window with the key from the start; the id is not kept.
   const c = await signedIn({ jira: withFrom({ openIssueError: 'jira: too many windows open' }) })
   const o2 = await openWin(c, ID.mention, OWNER)
   assert.equal(openIssueCalls(c).length, 1)
-  assert.deepEqual(o2.spec.buttons[0], { id: 'issue', label: '◆ Issue ABC-2', slot: 'start' })
+  assert.deepEqual(o2.spec.buttons[0], { id: 'issue', label: '◆ Issue ABC-2', slot: 'start', pressed: false })
   assert.deepEqual(await itemButtons(c, ID.mention), [])
   await c.h.stop()
   // No answer in time: the mail window; a late issue window still gets our buttons.
@@ -378,7 +378,7 @@ test('a Jira mail opens the mail window with "Issue KEY": an older Jira, a refus
   const e = await signedIn({ jira: withFrom() })
   const o3 = await openWin(e, ID.link, OWNER)
   assert.deepEqual(openIssueCalls(e), [])
-  assert.deepEqual(o3.buttons[0], { id: 'issue', label: '◆ Issue OPS-7', slot: 'start' })
+  assert.deepEqual(o3.buttons[0], { id: 'issue', label: '◆ Issue OPS-7', slot: 'start', pressed: false })
   await e.h.stop()
 })
 
@@ -388,7 +388,7 @@ test('type buttons on a Jira window: only for the picked jira provider and an id
   assert.deepEqual(await itemButtons(b, ID.mention), [])
   await b.ctx.sendPanel({ type: 'open', id: ID.mention })
   assert.deepEqual(shape(await itemButtons(b, ID.mention)), [
-    { id: 'mail', label: '✉ The mail', slot: 'start' },
+    { id: 'mail', label: '✉ The mail', slot: 'start', pressed: false },
     { id: 'markRead', label: 'Mark read', icon: 'check', slot: 'icon' },
   ])
   // Another opener, or an id Gmail did not hand over: none.
@@ -417,7 +417,7 @@ test('"The mail" opens the mail window and closes Jira\'s; "Issue KEY" opens the
   assert.equal(openIssueCalls(b).length, calls)
   const o = b.ctx.overlays[0]
   assert.deepEqual(o.spec.type, { name: 'inbox-item', data: { source: 'bronos.gmail', id: PERSON } })
-  assert.deepEqual(o.spec.buttons[0], { id: 'issue', label: '◆ Issue ABC-5', slot: 'start' })
+  assert.deepEqual(o.spec.buttons[0], { id: 'issue', label: '◆ Issue ABC-5', slot: 'start', pressed: false })
   o.connect(OWNER)
   o.connect(WRITER)
   await until(() => kitView(o, 'c-owner').phase === 'ready' && kitView(o, 'c-write').phase === 'ready')
@@ -478,7 +478,7 @@ test('a Jira that drops the from is no hand-over: the id is forgotten, the mail 
   await b.ctx.sendPanel({ type: 'open', id: ID.mention })
   assert.equal(openIssueCalls(b).length, 1)
   assert.equal(b.ctx.overlays.length, 1, 'the mail window as well')
-  assert.deepEqual(b.ctx.overlays[0].spec.buttons[0], { id: 'issue', label: '◆ Issue ABC-2', slot: 'start' })
+  assert.deepEqual(b.ctx.overlays[0].spec.buttons[0], { id: 'issue', label: '◆ Issue ABC-2', slot: 'start', pressed: false })
   assert.deepEqual(await itemButtons(b, ID.mention), [], 'no buttons on its plain window')
   await b.h.writesIdle()
   assert.equal(b.gmail.calls.filter((x) => x.method !== 'GET').length, 0)
@@ -659,10 +659,9 @@ test('the mail window\'s buttons: ids, slots and icons; Ask counts the notes', a
   const b = await signedIn({ jira: withFrom({ openIssueError: 'refused' }) })
   const o = await openWin(b, ID.mention, OWNER, READER)
   assert.deepEqual(o.spec.buttons, [
-    { id: 'issue', label: '◆ Issue ABC-2', slot: 'start' },
+    { id: 'issue', label: '◆ Issue ABC-2', slot: 'start', pressed: false },
     { id: 'mail', label: '✉ The mail', slot: 'start', pressed: true },
     { id: 'ask', label: '✦ Ask' },
-    { id: 'open-gmail', label: 'Open in Gmail', icon: 'open-external', slot: 'icon' },
     { id: 'more', label: 'More: view and pictures', icon: 'icons/more.svg', slot: 'icon' },
   ])
   const ask = () => o.buttons.find((x) => x.id === 'ask').label
@@ -674,7 +673,8 @@ test('the mail window\'s buttons: ids, slots and icons; Ask counts the notes', a
   await notes.remove('n1')
   await notes.remove('n2')
   await until(() => ask() === '✦ Ask')
-  assert.deepEqual(o.buttons.map((x) => x.id), ['issue', 'mail', 'ask', 'open-gmail', 'more'])
+  // At most 4 (the app's cap, which the fake enforces): with the switch, ↗ goes (⋯ has Open in Gmail).
+  assert.deepEqual(o.buttons.map((x) => x.id), ['issue', 'mail', 'ask', 'more'])
   // The switch's pressed half does nothing: this window is the mail.
   const before = b.ctx.overlays.length
   await o.click('mail', OWNER)

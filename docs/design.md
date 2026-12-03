@@ -171,12 +171,12 @@ around a narrow strip of mail became core's header and one column of mail. Code:
   panel notice. `type` is `inbox-item` (Inbox's and the item buttons' key). A Jira mail opens as its issue instead
   (section "Jira mail").
 - **The header is core's.** Left to right: the title, a Jira mail's switch (two adjoining `slot: 'start'` buttons,
-  "◆ Issue KEY" and "✉ The mail", this side `pressed`; an app that draws an adjoining pair as one control does, and
+  "◆ Issue KEY" and "✉ The mail", both with a boolean `pressed`, this side pressed; an app that draws an adjoining pair as one control does, and
   the pressed half does nothing), Discuss with Claude ▾ (core's), **✦ Ask** (its label counts the notes: "✦ Ask · 2
   notes", kept current from `ctx.notes(key).onChange`; drawn `pressed` while the drawer is open: the page reports
   `{ type: 'drawer', open }`, and since the header is one for every view, it follows the writing view that changed
   its drawer last), the other plugins' labelled type buttons (Inbox's Done), a divider, then the icons
-  ✓ Mark read / ◉ Mark unread (our type buttons, `slot: 'icon'`), ↗ Open in Gmail and ⋯ (our opener buttons,
+  ✓ Mark read / ◉ Mark unread (our type buttons, `slot: 'icon'`), ↗ Open in Gmail (not on a Jira mail's window: the app takes at most 4 opener buttons, and ⋯ has it) and ⋯ (our opener buttons,
   `slot: 'icon'`), ✕. `check` and `open-external` are core icon names; `icons/mark-unread.svg` and
   `icons/more.svg` are ours (an older app refuses an unknown core name, and then the whole `start`). An older app
   ignores `slot` and shows the labels in its own order. Ask toggles the clicking view's drawer

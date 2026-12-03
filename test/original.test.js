@@ -129,7 +129,7 @@ test('views: a choice per sender, newest last and bounded; the setting for the r
 // ---- the host ----
 
 const CLIENT_FILE = JSON.stringify(fixture('client_secret.json'))
-const ID = { jira: '18f0a1b2c3d4e7a1', plain: '18f0a1b2c3d4e7a2', heavy: '18f0a1b2c3d4e7a3', chat: '18f0a1b2c3d4e7a4', news: '18f0a1b2c3d4e7a5' }
+const ID = { jira: '18f0a1b2c3d4e7a1', plain: '18f0a1b2c3d4e7a2', heavy: '18f0a1b2c3d4e7a3', chat: '18f0a1b2c3d4e7a4', news: '18f0a1b2c3d4e7a5', bell: '18f0a1b2c3d4e7a6', mixed: '18f0a1b2c3d4e7a7' }
 // Written in a mail client (Gmail): a reply over its quote, no layout.
 const CHAT_HTML = '<div dir="ltr">Sounds good, see you at noon.<div class="gmail_quote"><div dir="ltr" class="gmail_attr">On Mon, Ann wrote:</div><blockquote class="gmail_quote" style="margin:0px 0px 0px 0.8ex;border-left:1px solid rgb(204,204,204);padding-left:1ex">Lunch?</blockquote></div></div>'
 // A newsletter: its own colours and two big remote pictures, and a logo (minor: hidden either way).
@@ -165,6 +165,8 @@ function threads() {
     [ID.plain]: { id: ID.plain, historyId: '1100', messages: [msg(ID.plain, 2, { from: 'Ann Example <ann@example.com>', subject: 'Lunch', plain: 'Lunch at noon?' })] },
     [ID.heavy]: { id: ID.heavy, historyId: '1100', messages: [msg(ID.heavy, 3, { from: 'News <news@example.com>', subject: 'Heavy', html: `<style>${'p{}'.repeat(MAX_CSS / 3 + 1)}</style><p>Too much style.</p>` })] },
     [ID.chat]: { id: ID.chat, historyId: '1100', messages: [msg(ID.chat, 4, { from: 'Ann Example <ann@example.com>', subject: 'Re: Lunch', html: CHAT_HTML })] },
+    [ID.bell]: { id: ID.bell, historyId: '1100', messages: [msg(ID.bell, 6, { from: 'Odd <odd@example.com>', subject: '\x07\x1b\x9b', plain: 'Only controls in the subject.' })] },
+    [ID.mixed]: { id: ID.mixed, historyId: '1100', messages: [msg(ID.mixed, 7, { from: 'Odd <odd@example.com>', subject: 'Hi\x07there\x9b ', plain: 'Controls inside the subject.' })] },
     [ID.news]: { id: ID.news, historyId: '1100', messages: [msg(ID.news, 5, { from: 'Northwind <hello@northwind.example>', subject: 'This week', html: NEWS_HTML })] },
   }
 }
@@ -179,7 +181,7 @@ async function until(fn, ms = 2000) {
 
 async function signedIn({ app = {}, appStorage = fakeStorage() }) {
   const reg = tokens()
-  const gmail = fakeGmail({ tokens: reg, threads: threads(), lists: { unread: [ID.jira, ID.plain, ID.heavy, ID.chat, ID.news], alerts: [], read: [] } })
+  const gmail = fakeGmail({ tokens: reg, threads: threads(), lists: { unread: [ID.jira, ID.plain, ID.heavy, ID.chat, ID.news, ID.bell, ID.mixed], alerts: [], read: [] } })
   const ctx = fakeCtx({ project: {}, app, oauth: fakeOAuth(reg), triage: fakeTriage(), appStorage })
   const h = host._start(ctx, { setInterval: () => 0, clearInterval: () => {}, fetch: gmail.fetch, now: () => NOW, setTimeout: () => 0, clearTimeout: () => {}, imageWaitMs: 50, remoteWaitMs: 2000, resolve: async () => [], send: async () => ({ status: 404 }), overlaySettleMs: 10 })
   await h.ready
@@ -298,5 +300,15 @@ test('host: the pictures that wait go to the page by id (its "picture hidden" bl
   assert.match(s.originals[0].html, /<img data-asset="(r[0-9a-f]+)" data-minor alt="Example Co">/)
   const logo = /<img data-asset="(r[0-9a-f]+)" data-minor/.exec(s.originals[0].html)[1]
   assert.ok(!s.hidden.includes(logo))
+  await b.h.stop()
+})
+
+test('host: the window\'s about drops control characters, and a subject of nothing else sends no about (the app would refuse the window)', async () => {
+  const b = await signedIn({})
+  const bell = await openWin(b, ID.bell)
+  assert.equal('about' in bell.o.spec, false)
+  assert.equal(bell.s.view, 'reader', 'the window opened and has the mail')
+  const mixed = await openWin(b, ID.mixed)
+  assert.equal(mixed.o.spec.about, 'Hi there')
   await b.h.stop()
 })
