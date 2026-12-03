@@ -225,8 +225,8 @@ as its issue in the Jira plugin instead (see "Jira mail").
 
 The window's header (the app draws it): **Discuss with Claude ▾** (the mail as text to a new Claude tab, or
 ▾ to one that is open), **✦ Ask** (opens the drawer, and shows pressed while it is open; it says how many notes
-the mail has: "✦ Ask · 2 notes"), then on the right ✓ **Mark read** (closes the window) or ◉ **Mark unread**,
-↗ **Open in Gmail** and **⋯**. A Jira mail also has the switch **◆ Issue KEY | ✉ The mail** after the title.
+the mail has: "✦ Ask · 2 notes"), then on the right ✓ **Mark read** (closes the window) or ◉ **Mark unread** (the window stays,
+with "Marked unread"), ↗ **Open in Gmail** and **⋯**. A Jira mail also has the switch **◆ Issue KEY | ✉ The mail** after the title.
 
 The mail sits in one column of at most 720 px: the subject, then the newest message in full under its
 sender line (initials on a colour per person, name, address, the time: "Today 10:42", "Yesterday 09:12",
@@ -237,7 +237,7 @@ text") and the sender's footer stay folded; attachments are 📎 chips. An alert
 (Discuss and Ask still get all of its threads).
 
 **The drawer** (closed until you ask; the mail moves aside for it): **Ask** is core's chat about the mail (you and write guests);
-**Notes** lists the notes on the mail and the note for Claude. Notes are core's, kept under the key
+**Notes** lists the notes on the mail, with a field at its foot for a note on the whole mail. Notes are core's, kept under the key
 `gmail:<thread id>` and shown in every view.
 
 **Selecting text** in the mail offers **Ask about this** (the drawer opens on Ask with your selection

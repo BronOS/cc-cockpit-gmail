@@ -943,3 +943,17 @@ test('the ⋯ menu\'s Open in Gmail: the thread in Gmail, in the clicking view, 
   assert.deepEqual(ctx.externalOpts[0], { view: WRITER.view })
   await h.stop()
 })
+
+test('◉ Mark unread leaves the window open and says so in the view that pressed it; the title is a source label', async () => {
+  const { ctx, h } = await signedIn()
+  const o = await openWindow(ctx, T.t3, OWNER, WRITER)
+  assert.equal(o.spec.titleStyle, 'source')
+  const buttons = await ctx.buttonProviders[0].provider({ type: o.spec.type, title: 't', opener: 'bronos.gmail' })
+  const unread = buttons.find((b) => b.id === 'markUnread')
+  assert.equal(await unread.run({ type: o.spec.type, title: 't', opener: 'bronos.gmail' }, WRITER), undefined)
+  const notices = (copy) => kitView(o, copy).own.filter((m) => m.type === 'notice')
+  await until(() => notices('c-write').length === 1)
+  assert.deepEqual(notices('c-write'), [{ type: 'notice', text: 'Marked unread' }])
+  assert.deepEqual(notices('c-owner'), [])
+  await h.stop()
+})

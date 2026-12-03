@@ -42,7 +42,6 @@ function reset() {
   win = null
   col.replaceChildren()
   drawerHost.replaceChildren()
-  document.body.classList.remove('drawer-open')
   $('menu').hidden = true
   $('details').hidden = true
 }
@@ -151,7 +150,8 @@ function draw(s) {
   let ask = null
   if (access.write) {
     const pane = el('div')
-    ask = ccKit.mountAsk(pane, { about: `About: ${typeof s.title === 'string' && s.title ? s.title : 'this mail'}`, canContinue: access.owner })
+    // The host's onAsk sends the mail's text only, so the line does not promise the notes (notesInAsk off).
+    ask = ccKit.mountAsk(pane, { word: 'mail', canContinue: access.owner })
     mounted.push(ask)
     if (ask.el) tabs.push({ id: 'ask', label: 'Ask', panel: pane })
     else ask = null
@@ -162,24 +162,25 @@ function draw(s) {
   const label = () => win && win.drawer && win.drawer.setLabel('notes', noteCount ? `Notes · ${noteCount}` : 'Notes')
   const notes = ccKit.mountNotes(notesPane, {
     canWrite: access.write,
+    word: 'mail',
+    access: init.access,
     rendered: doc,
     onCount: (n) => {
       noteCount = n
       label()
     },
   })
-  const global = ccKit.mountGlobalNote(notesPane, { canWrite: access.write })
-  mounted.push(notes, global)
+  // A note on the whole mail is the Notes tab's own field (the kit's), so no separate note for Claude.
+  mounted.push(notes)
   if (notes.el) tabs.push({ id: 'notes', label: 'Notes', panel: notesPane })
   if (tabs.length) {
     win.drawer = ccKit.mountSideTabs(drawerHost, {
       tabs,
       selected: init.tab,
       drawer: true,
-      // The drawer pushes the column (the mail reflows beside it, never under it); the header's Ask is drawn pressed
-      // while it is open (the host sets it for the owner's and write copies, which have Ask).
+      // The kit pushes the column while the drawer is open (the mail reflows beside it, never under it); the header's
+      // Ask is drawn pressed while it is open (the host sets it for the owner's and write copies, which have Ask).
       onOpenChange: (open) => {
-        document.body.classList.toggle('drawer-open', open === true)
         if (access.write) ccPanel.post({ type: 'drawer', open: open === true })
       },
     })

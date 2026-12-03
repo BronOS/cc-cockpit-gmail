@@ -1053,6 +1053,8 @@ function start(ctx, io = {}) {
         file: 'panels/thread.html',
         // The header names the source (the mail's subject is the page's heading, so it is not shown twice).
         title: rowId(id) && rowId(id).alert ? '▲ Gmail · alert group' : '✉ Gmail',
+        // Drawn as a source label, not a document title (an app before it drops the field).
+        titleStyle: 'source',
         size: 'large',
         ...(type ? { type } : {}),
         // Core's notes and Ask (app 0.28.0); an older app ignores the key and the page goes without them.
@@ -1512,7 +1514,7 @@ function start(ctx, io = {}) {
       if (!now || now.item.id !== item.id || !now.viaJira !== !viaJira) throw new Error('gmail: this window no longer gets Gmail\'s buttons')
       return now
     }
-    const run = async (action, overlay) => {
+    const run = async (action, overlay, from) => {
       const now = still(overlay)
       const close = now.viaJira ? now.viaJira.keep !== true : overlay.type.data.closeOnAction !== false
       const r = await feedAct(item.id, action)
@@ -1520,9 +1522,15 @@ function start(ctx, io = {}) {
         setNotice(r.message, 'error')
         throw new Error(r.message)
       }
+      // ◉ leaves the window open, so it says it worked, in the view that pressed it (Jira's window says its own).
+      if (action === 'markUnread' && !now.viaJira) {
+        const v = viewKeyOf(rowIdOfItem(item.id))
+        const win = v && windows.get(v.key)
+        if (win && !win.ended && from && typeof win.page.toView === 'function') win.page.toView(from, { type: 'notice', text: 'Marked unread' })
+      }
       return close && CLOSING_ACTIONS.has(action) ? { close: true } : undefined
     }
-    const out = item.actions.filter((a) => a.id !== 'open').map((a) => ({ id: a.id, label: a.label, ...(ITEM_ICONS[a.id] ? { icon: ITEM_ICONS[a.id], slot: 'icon' } : {}), run: (overlay) => run(a.id, overlay) }))
+    const out = item.actions.filter((a) => a.id !== 'open').map((a) => ({ id: a.id, label: a.label, ...(ITEM_ICONS[a.id] ? { icon: ITEM_ICONS[a.id], slot: 'icon' } : {}), run: (overlay, from) => run(a.id, overlay, from) }))
     if (viaJira) out.unshift({ id: 'mail', label: MAIL_LABEL, slot: 'start', run: async (overlay, from) => showMail(item.id, still(overlay).viaJira, from) })
     return out
   }

@@ -20,9 +20,6 @@
       html, body { height: 100%; }
       body { margin: 0; font: 13px/1.5 system-ui, sans-serif; background: var(--cc-bg); color: var(--cc-fg); }
       #scroll { height: 100%; overflow-y: auto; }
-      /* The drawer (the kit's, 380 px at the right edge) pushes the column: the mail reflows beside it and is never
-        under it. Under 700 px the drawer takes the whole width, so there is nothing to push. */
-      @media (min-width: 700px) { body.drawer-open #scroll { margin-right: 380px; } }
       /* The column: the mail at a readable width, centred. */
       #col { position: relative; max-width: 720px; margin: 0 auto; padding: 18px 28px 56px; box-sizing: border-box; }
       .muted { color: var(--cc-fg-muted); }
@@ -42,11 +39,7 @@
       #col .cc-kit-doc.mail div.mail-msg { border-top: 0; margin-top: 0; padding-top: 0; }
       #col .cc-kit-doc.mail .mail-head { border-top: 0; border-bottom: 0; }
       #col .cc-kit-doc.mail .mail-avatar { color: #10131a; font-weight: 700; }
-      /* Quoted history and the sender's footer fold under a small pill. */
-      #col .cc-kit-doc.mail .mail-body details { margin: 6px 0 0; border: 0; padding: 0; background: none; }
-      #col .cc-kit-doc.mail .mail-body details > summary { list-style: none; display: inline-block; cursor: pointer; font: 12px system-ui, sans-serif; color: var(--cc-fg-subtle); background: var(--cc-surface-2); border: 0; border-radius: 10px; padding: 1px 10px; margin: 0; }
-      #col .cc-kit-doc.mail .mail-body details > summary::-webkit-details-marker { display: none; }
-      #col .cc-kit-doc.mail .mail-body details > summary::before { content: none; }
+      /* Quoted history and the sender's footer fold under the kit's small pill. */
       /* Attachments: a row of 📎 chips, the size small and grey. */
       #col .cc-kit-doc.mail ul.attachment-list { display: flex; flex-wrap: wrap; gap: 8px; list-style: none; padding: 0; margin: 14px 0 0; }
       #col .cc-kit-doc.mail ul.attachment-list > li { border: 1px solid var(--cc-border-strong); border-radius: 8px; padding: 6px 10px; font-size: 12px; margin: 0; }
@@ -61,7 +54,7 @@
       #col details.mail-msg { border: 1px solid var(--cc-border); border-top-width: 0; border-radius: 0; margin: 0; padding: 0; background: none; }
       #col details.mail-msg:not(details.mail-msg + details.mail-msg) { border-top-width: 1px; border-top-left-radius: 8px; border-top-right-radius: 8px; margin-top: 6px; }
       #col details.mail-msg:not(:has(+ details.mail-msg)) { border-bottom-left-radius: 8px; border-bottom-right-radius: 8px; margin-bottom: 18px; }
-      #col details.mail-msg > summary { list-style: none; cursor: pointer; display: grid; grid-template-columns: 22px 140px minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 8px 12px; margin: 0; border: 0; font-size: 12.5px; font-weight: 400; }
+      #col details.mail-msg > summary { list-style: none; cursor: pointer; display: grid; grid-template-columns: 22px 140px minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 8px 12px; margin: 0; border: 0; border-radius: 0; background: none; color: var(--cc-fg); font: 400 12.5px/1.5 system-ui, sans-serif; }
       #col details.mail-msg > summary::-webkit-details-marker { display: none; }
       #col details.mail-msg > summary:hover { background: var(--cc-surface-2); }
       #col details.mail-msg > summary .mail-avatar { width: 22px; height: 22px; font-size: 10px; margin: 0; }
@@ -69,7 +62,7 @@
       #col details.mail-msg > summary .mail-to { color: var(--cc-fg-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin: 0; }
       #col details.mail-msg > summary .mail-when { color: var(--cc-fg-subtle); font-size: 11px; white-space: nowrap; }
       /* Open: the row (avatar, name, time) over the text; the start of the text is not repeated. */
-      #col details.mail-msg[open] { padding: 0 14px 12px; }
+      #col details.mail-msg[open] { padding: 0 14px 12px; background: var(--cc-surface-1); }
       #col details.mail-msg[open] > summary { margin: 0 -14px; padding: 12px 14px 0; }
       #col details.mail-msg[open] > summary:hover { background: none; }
       #col details.mail-msg[open] > summary .mail-name { font-weight: 600; }

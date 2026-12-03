@@ -165,7 +165,7 @@ around a narrow strip of mail became core's header and one column of mail. Code:
   title, size: 'large', type, notes: { key }, buttons })`: one copy of the page in every view of the project (the
   owner's desktop and browsers, the guests Gmail is shown to). Its key is `gmail:<thread>` (`gmail:alert:<hash>`
   for an alert group); a second open of the same row focuses it. It opens before the thread is read and shows
-  Loading…; its title names the source ("✉ Gmail", "▲ Gmail · alert group"), since the subject is the page's
+  Loading…; its title names the source ("✉ Gmail", "▲ Gmail · alert group", `titleStyle: 'source'`), since the subject is the page's
   heading (core's Discuss line then reads "About: ✉ Gmail"; the text it sends names the mail); main's refusal (3 open, 10 a minute) is a
   panel notice. `type` is `inbox-item` (Inbox's and the item buttons' key). A Jira mail opens as its issue instead
   (section "Jira mail").
@@ -211,10 +211,11 @@ around a narrow strip of mail became core's header and one column of mail. Code:
   opened in the clicking view, owner and write copies). Each only as the copy may and only where it applies (no
   view items on a mail with no original, no picture items when none wait). Simple
   text is the reading layout below; As the sender designed it is section "Original view".
-- **The drawer** (the kit's side tabs in drawer mode: closed at open, 380 px at the right edge; the page gives the
+- **The drawer** (the kit's side tabs in drawer mode: closed at open, 380 px at the right edge; the kit gives the
   column the rest of the width while it is open, so the mail reflows beside it and is never under it; under 700 px
   the drawer is the whole width): **Ask** (core's chat about the mail; owner and write guests) and **Notes** (core's, under the overlay's
-  `notes: { key }`, every view; the note for Claude at its foot). Its open state is per window, never remembered.
+  `notes: { key }`, every view; the kit's field at its foot adds a note on the whole mail; no separate note for
+  Claude). Ask's line says Claude gets the whole mail, not the notes: `onAsk` sends the mail's text only. Its open state is per window, never remembered.
 - **Selection** (Simple text only; the sender's design is a sealed frame, so the page shows "To add a note or ask
   about a selection, switch to Simple text (⋯)."): the kit's menu offers **Ask about this** (the drawer on Ask with
   the quote; Claude gets the whole mail and the quote), **Note** (a box at the selection; the noted text is
@@ -441,7 +442,8 @@ host's `writeReadState` / `markRow`.
   `inbox-item` overlay's toolbar, where Mark read closes the overlay once it worked unless the
   overlay's data has `closeOnAction: false` (Inbox's "Close the item after Mark read or Done" off,
   passed as `act(id, 'open', { closeOnAction })`; only a literal `false` counts, so an older Inbox
-  or an open from this panel closes; Mark unread never closes). `ccc gmail read <id>`
+  or an open from this panel closes; Mark unread never closes, and the mail window's ◉ shows "Marked unread" in the
+  view that pressed it). `ccc gmail read <id>`
   (`alert:<name>` too) and `ccc gmail unread <threadId>`. Opening a thread from the panel marks it
   read when the project setting `markReadOnOpen` (boolean, default false since 0.4.0; it was true) is on: the threads the open
   read fresh that have an UNREAD message (an alert row: the up to 10 it shows); in the background,
