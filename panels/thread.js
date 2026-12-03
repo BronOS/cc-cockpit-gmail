@@ -164,6 +164,8 @@ function draw(s) {
     canWrite: access.write,
     word: 'mail',
     access: init.access,
+    // A write guest's own notes read "You" too (main's name for the guest; '' for the owner and a read guest).
+    person: typeof init.person === 'string' ? init.person : '',
     rendered: doc,
     onCount: (n) => {
       noteCount = n
