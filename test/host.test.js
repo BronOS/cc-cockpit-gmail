@@ -957,3 +957,15 @@ test('◉ Mark unread leaves the window open and says so in the view that presse
   assert.deepEqual(notices('c-owner'), [])
   await h.stop()
 })
+
+test('the window\'s about (Discuss\'s About line) is the mail\'s subject on one line, at most 200 characters', async () => {
+  const { ctx, h } = await signedIn()
+  const o = await openWindow(ctx, T.t1, OWNER)
+  assert.equal(o.spec.title, '✉ Gmail')
+  assert.equal(typeof o.spec.about, 'string')
+  assert.ok(o.spec.about.length >= 1 && o.spec.about.length <= 200)
+  assert.ok(!/\s{2}|\n/.test(o.spec.about))
+  assert.equal(o.spec.about, o.spec.about.trim())
+  assert.match(o.spec.about, /Q4 budget|budget/i)
+  await h.stop()
+})

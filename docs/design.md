@@ -166,7 +166,8 @@ around a narrow strip of mail became core's header and one column of mail. Code:
   owner's desktop and browsers, the guests Gmail is shown to). Its key is `gmail:<thread>` (`gmail:alert:<hash>`
   for an alert group); a second open of the same row focuses it. It opens before the thread is read and shows
   Loading…; its title names the source ("✉ Gmail", "▲ Gmail · alert group", `titleStyle: 'source'`), since the subject is the page's
-  heading (core's Discuss line then reads "About: ✉ Gmail"; the text it sends names the mail); main's refusal (3 open, 10 a minute) is a
+  heading; its `about` is the row's subject on one line, at most 200 characters, so core's Discuss line still names the
+  mail ("About: Re: Q4 budget"; an app before the field reads "About: ✉ Gmail"); main's refusal (3 open, 10 a minute) is a
   panel notice. `type` is `inbox-item` (Inbox's and the item buttons' key). A Jira mail opens as its issue instead
   (section "Jira mail").
 - **The header is core's.** Left to right: the title, a Jira mail's switch (two adjoining `slot: 'start'` buttons,

@@ -1042,6 +1042,12 @@ function start(ctx, io = {}) {
     }
   }
 
+  /** An overlay's `about`: one line of the subject, at most 200 characters, or null for none. */
+  function aboutOf(subject) {
+    const line = typeof subject === 'string' ? subject.replace(/\s+/g, ' ').trim() : ''
+    return line ? cut(line, 200) : null
+  }
+
   /** The overlay and its page helper; throws when the app refused `start` itself or is too old for copies. */
   function startWindow(id, v, keep = false, o = {}) {
     const type = overlayType(id, keep)
@@ -1055,6 +1061,9 @@ function start(ctx, io = {}) {
         title: rowId(id) && rowId(id).alert ? '▲ Gmail · alert group' : '✉ Gmail',
         // Drawn as a source label, not a document title (an app before it drops the field).
         titleStyle: 'source',
+        // What Discuss's About line names (the title is the source): the row's subject, the mail's own before it is
+        // read; plain text, 1-200 characters (an app before it drops the field).
+        ...(aboutOf(v.title) ? { about: aboutOf(v.title) } : {}),
         size: 'large',
         ...(type ? { type } : {}),
         // Core's notes and Ask (app 0.28.0); an older app ignores the key and the page goes without them.
