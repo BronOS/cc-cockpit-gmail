@@ -74,35 +74,6 @@ function viewToast(kept, sender, view) {
   return `Shown ${name} in this window only.`
 }
 
-/*
- * The height of a message's "as the sender designed it" frame. The frame runs no script and has an opaque origin,
- * so the page cannot measure what is inside: an estimate from the frame's own document (the frame's padding, the
- * text in lines at about 80 characters, each block break more than a line since mail tables pad their cells, each
- * picture its height attribute or 160 px), at least ORIGINAL_MIN_PX. It errs high: a frame cut short looks broken,
- * one a little tall only shows some white.
- * The page caps it at 70vh (the frame's height before, so a long mail is as it was: it scrolls inside); a short
- * mail no longer sits in a mostly blank box. Too low only costs a scroll inside the frame.
- */
-const ORIGINAL_MIN_PX = 160
-const ORIGINAL_LINE_PX = 24
-const ORIGINAL_BLOCK_PX = 28
-const ORIGINAL_BASE_PX = 96
-const ORIGINAL_CHARS_PER_LINE = 80
-function originalHeight(html) {
-  const s = String(html || '')
-  const at = s.search(/<body\b/i)
-  const body = (at >= 0 ? s.slice(at) : s).replace(/<style\b[\s\S]*?<\/style>/gi, ' ')
-  const text = body.replace(/<[^>]*>/g, ' ').replace(/&[#a-z0-9]+;/gi, 'x').replace(/\s+/g, ' ').trim()
-  const breaks = (body.match(/<(?:br|p|div|tr|li|h[1-6]|hr|blockquote)\b/gi) || []).length
-  let pictures = 0
-  for (const m of body.match(/<img\b[^>]*>/gi) || []) {
-    const h = /\bheight\s*=\s*["']?(\d{1,4})/i.exec(m)
-    pictures += h ? Math.min(Number(h[1]), 2000) : 160
-  }
-  const lines = Math.ceil(text.length / ORIGINAL_CHARS_PER_LINE)
-  return Math.max(ORIGINAL_MIN_PX, Math.round(ORIGINAL_BASE_PX + lines * ORIGINAL_LINE_PX + breaks * ORIGINAL_BLOCK_PX + pictures))
-}
-
 /**
  * An avatar's colour, the same for one person in every copy and every window: a hash of the address (or the name)
  * into a fixed palette of bright colours that dark initials read on. The initials say who it is; the colour only
@@ -121,4 +92,4 @@ function toastMs(text) {
   return Math.min(8000, 2600 + String(text || '').length * 35)
 }
 
-if (typeof module !== 'undefined' && module.exports) module.exports = { pageAccess, menuItems, barCount, picturesLine, drawerStep, viewToast, originalHeight, toastMs, avatarColour, AVATAR_COLOURS, ORIGINAL_MIN_PX }
+if (typeof module !== 'undefined' && module.exports) module.exports = { pageAccess, menuItems, barCount, picturesLine, drawerStep, viewToast, toastMs, avatarColour, AVATAR_COLOURS }

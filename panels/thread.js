@@ -1,5 +1,5 @@
 'use strict'
-/* global document, window, ccPanel, ccKit, pageAccess, menuItems, barCount, picturesLine, drawerStep, viewToast, originalHeight, toastMs, avatarColour, HIDDEN_PICTURE */
+/* global document, window, ccPanel, ccKit, pageAccess, menuItems, barCount, picturesLine, drawerStep, viewToast, toastMs, avatarColour, HIDDEN_PICTURE */
 // The mail window (0.10.0: one column, the mail first). The host (dist/host.js, through the kit's makePage) sends
 // this copy `cc-kit.init` (its access, the app's word, and its first drawer tab), then the mail (`cc-kit.state`:
 // { key, title, html, aside, assets, originals, view, start, images, imagesStatus, barHidden, unread, sender, keepView,
@@ -230,10 +230,8 @@ function showView(v) {
     if (!slot) continue
     if (v === 'original' && !win.originals.has(id)) {
       const frame = ccKit.mountOriginal(slot, { html, assets: (a) => win.assets.get(a) || (win.hidden.has(a) ? HIDDEN_PICTURE : null), title: 'As the sender designed it' })
-      // The kit's frame takes the mail's measured height (its own script, cc-kit-frame.js beside cc-kit.js) once the
-      // first one comes; until then, or with no script, about its own height (threadlogic's originalHeight), at most
-      // 70vh. The kit's measured height replaces this style.
-      if (frame.frame) frame.frame.style.height = `min(70vh, ${originalHeight(html)}px)`
+      // The kit sizes the frame: the mail's measured height (its script, cc-kit-frame.js beside cc-kit.js), and until
+      // the first one, or with no script, its estimate of the document's height, at most 70vh.
       mounted.push(frame)
       win.originals.set(id, frame)
     }
