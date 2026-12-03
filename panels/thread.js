@@ -159,7 +159,7 @@ function draw(s) {
   const notesPane = el('div')
   // The Notes tab says how many there are; the first count can come before the drawer is mounted.
   let noteCount = 0
-  const label = () => win && win.drawer && win.drawer.setLabel('notes', noteCount ? `Notes · ${noteCount}` : 'Notes')
+  const label = () => win && win.drawer && win.drawer.setLabel('notes', ccKit.notesLabel(noteCount))
   const notes = ccKit.mountNotes(notesPane, {
     canWrite: access.write,
     word: 'mail',
