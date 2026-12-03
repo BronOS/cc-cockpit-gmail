@@ -203,8 +203,8 @@ around a narrow strip of mail became core's header and one column of mail. Code:
   sender's footer under its own pill; attachments are 📎 chips with their size. Pictures that wait are one quiet
   line right under the mail ("🖼 4 pictures hidden · Show · Always from this sender"), the same rules as "Remote
   images"; in the sender's design each waiting picture is a "picture hidden" block (a PNG the page hands the frame
-  for its id, `state.hidden`) until Show images loads it. An alert group shows its newest mail (that thread
-  only, under its own subject); Discuss and Ask still get every thread read.
+  for its id, `state.hidden`) until Show images loads it. An alert group shows its newest mail alone (not
+  the earlier alerts Gmail threaded with it), under its own subject; Discuss and Ask still get every thread read.
 - **The ⋯ menu** (left-aligned, the chosen view an accent ✓): "Show mail from &lt;address&gt;": As the sender designed it /
   Simple text, then for the owner "Your pick is remembered for this sender" ("Remembered for this sender" once
   kept; a toast says "Mail from … opens … from now on", or that a guest's switch is this window only); "Remote
@@ -262,8 +262,10 @@ around a narrow strip of mail became core's header and one column of mail. Code:
 - The sender's footer (`sanitize.js` `foldFooter`, every view): folded into `<details
   class="mail-footer">` "Sender's footer" only at the end of a body, from the first short block
   with a footer signal (unsubscribe, privacy policy, "this email was sent to", manage preferences,
-  app-store badges, opt out) when every later block is a signal or short boilerplate, some block of
-  it has a link, 40+ characters of text come before it, no quote follows, and the cut does not
+  app-store badges, opt out, a phrase only bulk mail uses: "you get this because", "because you
+  subscribed", "you are subscribed to") when every later block is a signal or short boilerplate, some block of
+  it has a link or such a bulk phrase (some senders write Unsubscribe as text; a bare "unsubscribe" with no link
+  stays, a personal mail may ask for it), 40+ characters of text come before it, no quote follows, and the cut does not
   pass through a link, list, `pre` or data table. A false fold hides real text, so each doubt keeps
   the mail as written.
 - Attribute entities: an alt or title decoded once more when a character reference remains (Jira

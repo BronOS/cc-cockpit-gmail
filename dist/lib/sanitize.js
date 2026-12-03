@@ -571,6 +571,15 @@ function sanitizeHtml(html, o = {}) {
 
 // What a sender's boilerplate says: unsubscribe, a privacy policy, "this email was sent by", the
 // app-store badges, managing preferences. Read in a block's text and its pictures' alt texts.
+// Phrases only mail sent in bulk ends with ("You get this because you subscribed at …"): a footer region holding one
+// folds even with no link (some senders write Unsubscribe as text), where a bare "unsubscribe" needs a link (a
+// personal mail's last line may ask to be unsubscribed).
+const BULK_PHRASES = [
+  "\\byou(?:'re| are)? (?:get|getting|receiv(?:e|ed|ing)) (?:this|these)(?: (?:e-?mails?|messages?|newsletters?|notifications?|updates?))? (?:because|as)\\b",
+  "\\bbecause you(?:'ve| have)? (?:subscribed|signed up)\\b",
+  "\\byou(?:'re| are) subscribed to\\b",
+].join('|')
+const BULK = new RegExp(BULK_PHRASES, 'i')
 const FOOTER_SIGNAL = new RegExp(
   [
     '\\bunsubscrib',
@@ -582,6 +591,7 @@ const FOOTER_SIGNAL = new RegExp(
     '\\bapp store\\b',
     '\\bgoogle play\\b',
     "\\byou(?:'re| are)? receiv(?:ed|ing) this (?:e-?mail|message|notification)\\b",
+    BULK_PHRASES,
     '\\bopt[ -]out\\b',
   ].join('|'),
   'i',
@@ -603,8 +613,8 @@ const NO_CUT = new Set(['a', 'pre', 'ul', 'ol', 'dl', 'li', 'dt', 'dd', 'blockqu
  * The walk lists the text blocks in document order (innermost block owns its text; a picture adds
  * its alt). The footer starts at the first block that has a signal (FOOTER_SIGNAL) and is at most
  * FOOTER_SIGNAL_MAX characters, such that every later block has a signal or is short boilerplate
- * (FOOTER_SHORT). Conservative: nothing is folded when the region has no link (a personal mail's
- * last line that says "unsubscribe" stays), when less than FOOTER_CONTENT_MIN characters of text
+ * (FOOTER_SHORT). Conservative: nothing is folded when the region has no link and no phrase only bulk mail
+ * uses (BULK_PHRASES; a personal mail's last line that says "unsubscribe" stays), when less than FOOTER_CONTENT_MIN characters of text
  * come before it, when quoted history comes after it (the walk stops at a quote: a reply's footer
  * belongs to the quote, which is folded anyway), or when the cut would pass through a link, a list,
  * preformatted text or a data table.
@@ -657,7 +667,7 @@ function foldFooter(root) {
     const t = b.text.replace(/\s+/g, ' ')
     if (FOOTER_SIGNAL.test(t) && len(b) <= FOOTER_SIGNAL_MAX && before >= FOOTER_CONTENT_MIN && b.node !== root) {
       const rest = blocks.slice(i + 1)
-      if (!barrier && rest.every((x) => FOOTER_SIGNAL.test(x.text.replace(/\s+/g, ' ')) || len(x) <= FOOTER_SHORT) && [b, ...rest].some((x) => x.links > 0)) {
+      if (!barrier && rest.every((x) => FOOTER_SIGNAL.test(x.text.replace(/\s+/g, ' ')) || len(x) <= FOOTER_SHORT) && [b, ...rest].some((x) => x.links > 0 || BULK.test(x.text.replace(/\s+/g, ' ')))) {
         start = i
         break
       }

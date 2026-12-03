@@ -683,13 +683,14 @@ function start(ctx, io = {}) {
   const MAX_HIDDEN_IDS = 300
 
   /**
-   * What the mail window shows of a read thread: the thread itself, or for an alert group its newest thread only (the
-   * window shows one mail; Discuss and Ask still get every thread read, through `win.t`). The title is the newest
+   * What the mail window shows of a read thread: the thread itself, or for an alert group its newest mail only (the
+   * window shows one mail, not the earlier alerts Gmail threaded with it; Discuss and Ask still get every thread read,
+   * through `win.t`). The title is the newest
    * message's own subject ("Re: …" kept, an alert's "[FIRING:2] …"), with no note above the mail.
    */
   function windowThread(t) {
     const last = t.messages[t.messages.length - 1]
-    const messages = t.alert && last && last.threadId ? t.messages.filter((m) => m.threadId === last.threadId) : t.messages
+    const messages = t.alert && last ? [last] : t.messages
     const facts = messages.map(compactMessage)
     const newest = [...facts].reverse().find((m) => m.subject)
     return { ...t, messages, title: newest ? newest.subject : t.title, note: '' }

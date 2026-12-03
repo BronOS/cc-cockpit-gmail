@@ -559,7 +559,7 @@ test('Ask and ⋯ reach only the clicking view\'s copies; a read view or an unkn
   await h.stop()
 })
 
-test('Open an alert group: one window with its newest mail (that thread only, its own subject), a search link in Gmail; Discuss gets every thread', async () => {
+test('Open an alert group: one window with its newest mail (no earlier alert of its thread, its own subject), a search link in Gmail; Discuss gets every thread', async () => {
   const { ctx, h } = await signedIn()
   const o = await openWindow(ctx, 'alert:HighCPU', OWNER)
   assert.equal(o.spec.title, '▲ Gmail · alert group')
@@ -572,9 +572,11 @@ test('Open an alert group: one window with its newest mail (that thread only, it
   const subject = newest.payload.headers.find((x) => x.name === 'Subject').value
   const ofThread = all.filter((m) => m.threadId === newest.threadId).length
   assert.ok(ofThread < all.length, 'the group has another thread')
+  assert.ok(ofThread > 1, 'the newest thread has an earlier alert too')
   assert.equal(s.title, subject)
   assert.ok(s.html.startsWith(`<h1>${subject.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}</h1>`))
-  assert.equal((s.html.match(/class="mail-msg"/g) || []).length, ofThread)
+  // One mail: Gmail threads alerts of one name together, but the window shows the newest alone.
+  assert.equal((s.html.match(/class="mail-msg"/g) || []).length, 1)
   assert.doesNotMatch(s.html, /threads of this alert/)
   const discuss = await o.discuss()
   assert.match(discuss.text, /node1/)

@@ -371,7 +371,11 @@ test('footer folding: the sender\'s unsubscribe block at the end folds into "Sen
 test('footer folding is conservative: no unsubscribe link, more text after it, a quote after it, a data table, or only a footer', () => {
   const folded = (html) => /mail-footer/.test(mail(html))
   assert.equal(folded(`${BODY}${FOOTER}`), true)
-  assert.equal(folded(`${BODY}<p>You are receiving this because you subscribed. Unsubscribe by replying STOP.</p>`), false, 'no link')
+  // No link: a bare "unsubscribe" stays (a personal mail may ask for it), a phrase only bulk mail uses folds.
+  assert.equal(folded(`${BODY}<p>Please unsubscribe me from the list, thanks.</p>`), false, 'no link')
+  assert.equal(folded(`${BODY}<p>Unsubscribe. Glad you signed up for the trip!</p>`), false, 'no link, a personal line')
+  assert.equal(folded(`${BODY}<p>You are receiving this because you subscribed. Unsubscribe by replying STOP.</p>`), true, 'a bulk phrase')
+  assert.equal(folded(`${BODY}<p>You get this because you subscribed at northwind.example. Unsubscribe</p>`), true, 'a bulk phrase, Unsubscribe as text')
   assert.equal(folded(`${BODY}${FOOTER}<p>${'More of the real message. '.repeat(40)}</p>`), false, 'long content after it')
   assert.equal(folded(`${BODY}${FOOTER}<blockquote type="cite">old</blockquote>`), false, 'a quote after it')
   assert.equal(folded(`${BODY}<table><tr><th>Item</th><th>Price</th></tr><tr><td>Unsubscribe <a href="https://example.com/u">here</a> you are receiving this</td><td>1</td></tr></table>`), false, 'in a data table')
