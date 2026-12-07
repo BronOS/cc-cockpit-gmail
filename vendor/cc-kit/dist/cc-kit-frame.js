@@ -1,4 +1,4 @@
-// cc-cockpit overlay kit 0.2.0. Copied from kit/src/frame-height.js by scripts/build-kit.mjs; do not edit.
+// cc-cockpit overlay kit 0.2.1. Copied from kit/src/frame-height.js by scripts/build-kit.mjs; do not edit.
 // The Original frame's one script (kit/dist/cc-kit-frame.js, a classic script loaded by the frame document by its exact
 // URL; original.mjs explains the walls). It reads no part of the mail: it measures the document's height and posts
 // { type: 'cc-kit.frame-height', height } to the page at most once per animation frame, only when the height changed.
