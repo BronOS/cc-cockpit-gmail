@@ -33,11 +33,13 @@ const PLACE = Object.freeze({ kind: 'folder', name: 'Inbox' })
 const MAX_ID = 200 // the contract's id cap; an alert name may be 200 characters (util.MAX_ALERT_NAME) before `alert:`
 
 /**
- * `features()`: `content` (0.9.0, lib/content.js) while the setting `shareFullItems` is on (the person's choice). The
- * host sends a `sync` when it changes: nothing else tells a caller that features() changed.
+ * `features()`: `content` (0.9.0, lib/content.js) while the setting `shareFullItems` is on (the person's choice), and
+ * with it `forwarded` (0.11.0): `content(id)` may carry a forwarded mail as its own part, `forwarded: true`, right after
+ * the message that forwards it (a caller that drops unknown fields reads it as an ordinary part). The host sends a
+ * `sync` when it changes: nothing else tells a caller that features() changed.
  */
 function features(cfg) {
-  return cfg && cfg.shareFullItems ? ['content'] : []
+  return cfg && cfg.shareFullItems ? ['content', 'forwarded'] : []
 }
 
 /** `scope` of describe(): what the feed holds, from the settings (a hidden lane is not in it). */

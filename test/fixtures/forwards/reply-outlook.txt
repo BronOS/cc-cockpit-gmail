@@ -1,0 +1,21 @@
+Sample reply text, line one.
+
+Alice Example
+
+From: Bob Example <bob@example.com>
+Sent: Monday, October 19, 2026 5:07 PM
+To: Alice Example <alice@example.com>
+Cc: Carol Example <carol@example.com>; Dave Example <dave@example.com>
+Subject: RE: Sample subject
+
+Sample quoted text, line one.
+
+  1.  Sample list item one
+  2.  Sample list item two
+
+From: Alice Example <alice@example.com>
+Sent: Monday, October 19, 2026 4:51 PM
+To: Bob Example <bob@example.com>
+Subject: RE: Sample subject
+
+Sample earlier quoted text.

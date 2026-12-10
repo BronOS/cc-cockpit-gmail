@@ -421,6 +421,19 @@ off. Remote pictures are never fetched. Switching the setting sends the whole li
 sees `features()` change. Known limits: a personal signature ("-- " and a name) is not cut, nor a
 footer above quoted history, and a mail's own collapsible sections (`<details>`) are left out with the folds.
 
+**Forwarded mail (0.11.0, `forwarded`).** With `content` the feed also lists `forwarded`: a mail forwarded inside a
+message is not cut with the quoted history but sent as its own part right after that message, marked `forwarded: true`,
+with `from` the forwarded mail's sender (from its header) and `time` the forwarding message's. Its header lines (From,
+Date, Subject, To) stay at the top of its text; the marker line goes. It is never marked `self`, its pictures are not
+sent, and a message and its forward are dropped together when the 50,000 cap drops the oldest. Recognised: Gmail's
+"---------- Forwarded message ---------" header, Apple Mail's "Begin forwarded message:" quote, and Outlook on the web
+when the message's Subject starts with a forward prefix (`Fwd:`, `FW:`, `WG:`, `Пересл:`; "RE: FW:" is a reply), with
+the markers in English, Russian and German. A forward inside a reply's quote stays cut. The mail window and `ccc gmail
+show` look as before. A plugin that does not know the field reads the forward as one more part. Known limits: a marker
+in another language stays a cut quote; Outlook desktop's quoted history (a header block with no marker) is not cut at
+all, so a forward there stays inside its message's text; a plain-text Apple forward quoted from its first line stays
+one part, as before.
+
 **Thread overlays.** A thread (and, with `alertGroupsInInbox` on, an alert group) opens with the overlay type `inbox-item { source: "bronos.gmail", id }`
 (the window starts at once, before the thread is read). On an app that has `ctx.overlay.buttons`, the window of one of
 this plugin's own threads gets Mark read / Mark unread in its toolbar (the same code as the feed's `act`; a Gmail

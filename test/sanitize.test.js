@@ -18,8 +18,8 @@ const ATTRS = {
   details: new Set(['class']),
 }
 // The classes the sanitizer itself writes (0.6.0): a remote picture's label, the mail layout's
-// placeholders, a call-to-action link and the folded footer. Any class from the mail is dropped.
-const CLASSES = { span: new Set(['muted']), img: new Set(['mail-remote', 'mail-minor']), a: new Set(['mail-cta']), details: new Set(['mail-footer']) }
+// placeholders, a call-to-action link, the folded footer and (0.11.0) a forward's fold. Any class from the mail is dropped.
+const CLASSES = { span: new Set(['muted']), img: new Set(['mail-remote', 'mail-minor']), a: new Set(['mail-cta']), details: new Set(['mail-footer', 'mail-forward']) }
 const VOIDS = new Set(['br', 'hr', 'img'])
 const TAG = /<(\/?)([a-z][a-z0-9]*)((?: [a-z-]+="[^"<>]*")*)>/g
 
@@ -384,4 +384,65 @@ test('footer folding is conservative: no unsubscribe link, more text after it, a
   // Folded in every view (a plain details: an older reviewer and the reader page fold it too), unless asked not to.
   assert.equal(/mail-footer/.test(clean(`${BODY}${FOOTER}`)), true)
   assert.equal(/mail-footer/.test(clean(`${BODY}${FOOTER}`, { foldFooter: false })), false)
+})
+
+
+// ---- forwards (0.11.0): only an existing fold is marked, so what the window shows does not change ----
+
+const FWD_DIR = require('node:path').join(__dirname, 'fixtures', 'forwards')
+const fixture = (name) => require('node:fs').readFileSync(require('node:path').join(FWD_DIR, name), 'utf8')
+const FWD_OPEN = '<details class="mail-forward"><summary>Quoted text</summary>'
+
+test('forwards: the class goes only on a forward\'s fold (Gmail, Apple Mail, Outlook on the web with the forward hint)', () => {
+  assert.ok(clean(fixture('forward-gmail.html')).includes(FWD_OPEN))
+  assert.ok(clean(fixture('forward-apple.html')).includes(FWD_OPEN))
+  assert.equal((clean(fixture('forward-gmail-nested.html')).match(/mail-forward/g) || []).length, 1, 'the inner forward is inside the fold, not a fold of its own')
+  for (const f of ['reply-with-forward-apple.html', 'reply-outlook.html']) assert.doesNotMatch(clean(fixture(f)), /mail-forward/, f)
+  // A reply's fold keeps its exact old shape.
+  assert.equal(clean('<div>New</div><div class="gmail_quote"><div>On Mon, Ann wrote:</div><blockquote class="gmail_quote">old</blockquote></div>'), '<div>New</div><details><summary>Quoted text</summary><div>On Mon, Ann wrote:</div><blockquote>old</blockquote></details>')
+  const outlook = '<p>Done.</p><hr><div id="divRplyFwdMsg"><b>From:</b> Bob</div><div>old mail</div>'
+  assert.doesNotMatch(clean(outlook), /mail-forward/)
+  assert.match(clean(outlook, { forward: true }), /^<p>Done\.<\/p><details class="mail-forward"><summary>Quoted text<\/summary><hr>/)
+  assert.doesNotMatch(clean(outlook, { forward: 'yes' }), /mail-forward/, 'only true')
+  // The mail's own class on a details is dropped: a sender cannot mark its own section a forward.
+  assert.doesNotMatch(clean('<p>x</p><details class="mail-forward"><summary>s</summary>y</details>'), /mail-forward/)
+})
+
+test('forwards: apart from the class, the HTML is what the fold always was; the mail window\'s kit drops the class', () => {
+  for (const f of ['forward-gmail.html', 'forward-gmail-nested.html', 'forward-apple.html']) {
+    const out = clean(fixture(f))
+    assert.ok(out.includes(FWD_OPEN), f)
+    assert.doesNotMatch(out.replace(FWD_OPEN, ''), /mail-forward/, f)
+  }
+  // The vendored kit keeps only the classes on its list: mail-forward is not on it, so the reader shows the old fold.
+  const kit = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'vendor', 'cc-kit', 'dist', 'cc-kit.js'), 'utf8')
+  assert.ok(kit.includes('"mail-footer"'))
+  assert.ok(!kit.includes('mail-forward'))
+})
+
+test('forwards: textToHtml marks a fold it already makes: Forwarded message, Original Message with the hint, Apple\'s quoted marker', () => {
+  const gmail = 'See below.\n\n---------- Forwarded message ---------\nFrom: Bob <bob@x.org>\n\nold'
+  assert.match(textToHtml(gmail), /<details class="mail-forward">/)
+  const orig = 'Done.\n\n-----Original Message-----\nFrom: Bob\nold'
+  assert.match(textToHtml(orig), /<details><summary>/)
+  assert.doesNotMatch(textToHtml(orig), /mail-forward/)
+  assert.match(textToHtml(orig, { forward: true }), /<details class="mail-forward">/)
+  assert.match(textToHtml('FYI\n\n> Begin forwarded message:\n>\n> From: Bob\n> old'), /<details class="mail-forward">/)
+  // A reply quoting a forward ("On … wrote:" first) stays a quote; a body that is all quote is not folded, as before.
+  assert.doesNotMatch(textToHtml('Done.\n\nOn Mon, Bob wrote:\n> Begin forwarded message:\n> From: Carol\n> old'), /mail-forward/)
+  assert.doesNotMatch(textToHtml('> Begin forwarded message:\n> From: Bob\n> old'), /details/)
+  // Without the class the output is the one textToHtml always gave.
+  assert.equal(textToHtml(gmail).replace(' class="mail-forward"', ''), textToHtml(gmail.replace('Forwarded message', 'Original Message')).replace('Original Message', 'Forwarded message'))
+})
+
+test('forwards: htmlToText with cut and forwards reads each forward\'s fold apart, its summary and pictures left out', () => {
+  const html = '<p>Note <img data-asset="c0" alt="a"></p><details class="mail-forward"><summary>Quoted text</summary><p>From: Bob</p><p>Theirs <img data-asset="c1" alt="b"></p></details><details><summary>Quoted text</summary>old</details>'
+  const forwards = []
+  const assets = new Set()
+  assert.equal(htmlToText(html, { cut: true, assets, forwards }), 'Note')
+  assert.deepEqual(forwards, ['From: Bob\n\nTheirs'])
+  assert.deepEqual([...assets], ['c0'])
+  // Without the collector a forward is cut like any fold; without cut everything reads as before.
+  assert.equal(htmlToText(html, { cut: true }), 'Note')
+  assert.match(htmlToText(html), /Quoted text[\s\S]*From: Bob[\s\S]*old/)
 })
