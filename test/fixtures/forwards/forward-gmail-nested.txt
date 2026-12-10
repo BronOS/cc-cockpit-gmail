@@ -1,0 +1,21 @@
+---------- Forwarded message ---------
+From: Alice Example <alice@example.com>
+Date: Tue, Oct 27, 2026 at 12:07 PM
+Subject: Fwd: Sample subject
+To: <bob@example.com>
+
+---------- Forwarded message ---------
+From: Carol Example <carol@example.com>
+Date: Tue, Oct 27, 2026 at 12:06 PM
+Subject: Sample subject
+To: <alice@example.com>
+
+Sample heading
+
+Hello Alice Example,
+
+Sample forwarded text, line one (carol@example.com).
+
+*Sample label:* Sample value
+SAMPLE BUTTON
+<https://example.com>

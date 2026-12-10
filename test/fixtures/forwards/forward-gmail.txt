@@ -1,0 +1,29 @@
+Sample cover note from the forwarder.
+
+Thanks,
+
+Alice Example
+Sample job title
+alice@example.com
+
+---------- Forwarded message ---------
+From: Sample Sender <bob@example.com>
+Date: Mon, Aug 11, 2025 at 4:20 PM
+Subject: Sample subject
+To: <alice@example.com>, <carol@example.com>
+
+Hi Alice,
+
+Sample forwarded text, line one. *Alice Example* sample forwarded text.
+
+Sample forwarded text, line two:
+
+   - Sample list item one
+   - Sample list item two
+   - Sample list item three
+
+Here's a sample link
+<https://example.com/a> in the forwarded text.
+
+Sample sign-off,
+Sample Robot

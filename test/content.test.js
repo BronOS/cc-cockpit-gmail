@@ -4,6 +4,8 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const C = require('../dist/lib/content')
+const fs = require('node:fs')
+const path = require('node:path')
 const { htmlToText } = require('../dist/lib/sanitize')
 const { picture } = require('./fakes')
 
@@ -18,7 +20,7 @@ function message(id, o = {}) {
     id,
     internalDate: String(o.at || 1000),
     snippet: o.snippet || '',
-    payload: { partId: '', mimeType: 'multipart/mixed', filename: '', headers: [{ name: 'From', value: o.from || '"Ann Smith" <ann@acme.com>' }], body: { size: 0 }, parts },
+    payload: { partId: '', mimeType: 'multipart/mixed', filename: '', headers: [{ name: 'From', value: o.from || '"Ann Smith" <ann@acme.com>' }, ...(o.subject ? [{ name: 'Subject', value: o.subject }] : [])], body: { size: 0 }, parts },
   }
 }
 const image = (partId, mime, o = {}) => ({
@@ -145,4 +147,123 @@ test('contentParts: pictures go with the newest message still sent that the read
   assert.deepEqual([...s.cids], ['c@x'])
   assert.equal(C.contentParts([at(1, { ...mine, plain: 'only mine' })], { account: 'me@example.com' }).pictures, -1)
   assert.equal(C.contentParts([at(1, { plain: 'text' }), at(2, {})], {}).pictures, 1, 'an image-only message has no part to drop')
+})
+
+
+// ---- forwards (0.11.0): a forwarded mail is its own part, `forwarded: true`, right after its message ----
+
+const FWD = path.join(__dirname, 'fixtures', 'forwards')
+/** A sanitized real sample (test/fixtures/forwards/README.md): its HTML part and its plain part. */
+const sample = (name) => ({ html: fs.readFileSync(path.join(FWD, `${name}.html`), 'utf8'), plain: fs.readFileSync(path.join(FWD, `${name}.txt`), 'utf8') })
+const gmailForward = (marker, fromLabel, body = 'Body text.') =>
+  `<div>FYI</div><div class="gmail_quote"><div dir="ltr" class="gmail_attr">---------- ${marker} ---------<br>${fromLabel}: <strong class="gmail_sendername">Ivan Petrov</strong> <span>&lt;ivan@example.com&gt;</span><br>Date: Mon, Aug 11, 2025<br></div><br><div>${body}</div></div>`
+const appleForward = (marker, fromLabel) => `<div>FYI</div><blockquote type="cite"><div>${marker}</div><div><b>${fromLabel}: </b>bob@example.com<br></div><br><div>Body text.</div></blockquote>`
+const OUTLOOK_WEB = '<div>Please handle this one.</div><hr><div id="divRplyFwdMsg"><b>From:</b> Bob Example &lt;bob@example.com&gt;<br><b>Sent:</b> Monday, October 19, 2026 5:07 PM<br><b>To:</b> Alice Example<br><b>Subject:</b> Server move</div><div>The move is on Friday.</div>'
+
+test('forwards: Gmail\'s forward follows its message as a part of its own: from its header, its message\'s time, header kept, marker gone', () => {
+  const s = sample('forward-gmail')
+  const r = C.contentParts([message('m1', { ...s, subject: 'Fwd: Sample subject', at: 5000 })])
+  assert.equal(r.parts.length, 2)
+  assert.match(r.parts[0].text, /^Sample cover note from the forwarder\./)
+  assert.equal(r.parts[0].forwarded, undefined)
+  const f = r.parts[1]
+  assert.deepEqual({ from: f.from, time: f.time, forwarded: f.forwarded, self: f.self }, { from: 'Sample Sender', time: 5000, forwarded: true, self: undefined })
+  assert.match(f.text, /^From: Sample Sender <bob@example\.com>\nDate: Mon, Aug 11, 2025 at 4:20 PM\nSubject: Sample subject\nTo: /)
+  assert.match(f.text, /Sample forwarded text, line two:\n+- Sample list item one/)
+  assert.doesNotMatch(f.text, /Forwarded message/)
+  assert.doesNotMatch(r.parts[0].text, /Sample forwarded text/, 'the forward is not in its message\'s part')
+  // A message with the plain part only gives the same two parts.
+  const p = C.contentParts([message('m1', { plain: s.plain, subject: 'Fwd: Sample subject' })]).parts
+  assert.equal(p.length, 2)
+  assert.deepEqual([p[1].forwarded, p[1].from], [true, 'Sample Sender'])
+  assert.match(p[1].text, /^From: Sample Sender <bob@example\.com>\n/)
+})
+
+test('forwards: a forward of a forward is one part (the outer one), the inner one inside it; no part for an empty note', () => {
+  const r = C.contentParts([message('m1', { ...sample('forward-gmail-nested'), subject: 'Fwd: Fwd: Sample subject' })])
+  assert.equal(r.parts.length, 1)
+  const f = r.parts[0]
+  assert.deepEqual([f.forwarded, f.from], [true, 'Alice Example'])
+  assert.match(f.text, /^From: Alice Example <alice@example\.com>\n/)
+  assert.match(f.text, /Forwarded message[\s\S]*From: Carol Example[\s\S]*Hello Alice Example/, 'the inner forward is kept inside')
+})
+
+test('forwards: Apple Mail\'s marker is the cite blockquote\'s first text; its header lines come without the blank lines between them', () => {
+  const s = sample('forward-apple')
+  const r = C.contentParts([message('m1', { ...s, subject: 'Fwd: Sample subject' })])
+  assert.equal(r.parts.length, 1)
+  assert.deepEqual([r.parts[0].forwarded, r.parts[0].from], [true, 'bob@example.com'])
+  assert.match(r.parts[0].text, /^From: bob@example\.com\nSubject: Sample subject\nDate: January 14, 2025 at 12:02:25 PM EST\nTo: alice@example\.com\nReply-To: bob@example\.com\n\nDear Alice Example\n\nSample forwarded text, line one\.$/)
+  // Plain only: Apple quotes the whole forward with ">" from its first line, which was never folded; it stays one ordinary part.
+  const p = C.contentParts([message('m1', { plain: s.plain, subject: 'Fwd: Sample subject' })]).parts
+  assert.equal(p.length, 1)
+  assert.equal(p[0].forwarded, undefined)
+  assert.match(p[0].text, /^> Begin forwarded message:/)
+})
+
+test('forwards: a reply quoting a forward stays cut (Apple Mail\'s reply, HTML and plain)', () => {
+  const s = sample('reply-with-forward-apple')
+  const want = 'Sample reply text, line one.\n\nSample reply text, line two.\n\nAlice Example'
+  for (const m of [message('m1', { ...s, subject: 'Re: Sample subject' }), message('m1', { plain: s.plain, subject: 'Re: Sample subject' })]) {
+    const r = C.contentParts([m])
+    assert.equal(r.parts.length, 1)
+    assert.equal(r.parts[0].text, want)
+    assert.equal(r.parts[0].forwarded, undefined)
+  }
+  // Gmail's reply whose quote holds a forward: the forward is inside the quote, cut with it.
+  const html = '<div>Done.</div><div class="gmail_quote"><div class="gmail_attr">On Mon, Bob wrote:</div><blockquote class="gmail_quote"><div class="gmail_quote"><div class="gmail_attr">---------- Forwarded message ---------<br>From: Carol</div><div>inner</div></div></blockquote></div>'
+  assert.deepEqual(C.contentParts([message('m1', { html, subject: 'Re: Fwd: x' })]).parts.map((p) => p.text), ['Done.'])
+})
+
+test('forwards: Outlook on the web is told by the Subject\'s first prefix; a reply (and RE: FW:) stays cut; Outlook desktop is unchanged', () => {
+  const fw = C.contentParts([message('m1', { html: OUTLOOK_WEB, subject: 'FW: Server move' })]).parts
+  assert.equal(fw.length, 2)
+  assert.equal(fw[0].text, 'Please handle this one.')
+  assert.deepEqual([fw[1].forwarded, fw[1].from], [true, 'Bob Example'])
+  assert.match(fw[1].text, /^From: Bob Example <bob@example\.com>\nSent: [^\n]+\nTo: Alice Example\nSubject: Server move\n\nThe move is on Friday\.$/)
+  for (const subject of ['RE: Server move', 'RE: FW: Server move', 'Server move', 'Re: Fwd: Server move']) {
+    assert.deepEqual(C.contentParts([message('m1', { html: OUTLOOK_WEB, subject })]).parts.map((p) => p.text), ['Please handle this one.'], subject)
+  }
+  // Outlook desktop's reply (Word HTML, a header block with no id) is not cut, as before: a known limit.
+  const r = C.contentParts([message('m1', { ...sample('reply-outlook'), subject: 'RE: Sample subject' })]).parts
+  assert.equal(r.length, 1)
+  assert.match(r[0].text, /^Sample reply text, line one\.[\s\S]*From: Bob Example/)
+})
+
+test('forwards: markers in English, Russian and German (Gmail, Apple Mail, the Subject prefix); another language stays cut', () => {
+  for (const [marker, label] of [['Forwarded message', 'From'], ['Пересылаемое сообщение', 'От'], ['Weitergeleitete Nachricht', 'Von']]) {
+    const p = C.contentParts([message('m1', { html: gmailForward(marker, label), subject: 'x' })]).parts
+    assert.deepEqual(p.map((x) => [x.text.split('\n')[0], x.forwarded, x.from]), [['FYI', undefined, 'Ann Smith'], [`${label}: Ivan Petrov <ivan@example.com>`, true, 'Ivan Petrov']], marker)
+  }
+  for (const [marker, label] of [['Begin forwarded message:', 'From'], ['Начало переадресованного сообщения:', 'От'], ['Anfang der weitergeleiteten Nachricht:', 'Von']]) {
+    const p = C.contentParts([message('m1', { html: appleForward(marker, label), subject: 'x' })]).parts
+    assert.deepEqual(p.map((x) => [x.forwarded, x.from]), [[undefined, 'Ann Smith'], [true, 'bob@example.com']], marker)
+  }
+  for (const subject of ['Fwd: Server move', 'FW: Server move', 'WG: Server move', 'Пересл: Server move', 'fw : Server move']) {
+    assert.equal(C.contentParts([message('m1', { html: OUTLOOK_WEB, subject })]).parts.length, 2, subject)
+  }
+  // French: not a known marker, so a quote like any other, cut.
+  assert.deepEqual(C.contentParts([message('m1', { html: gmailForward('Message transféré', 'De'), subject: 'Fwd: x' })]).parts.map((p) => p.text), ['FYI'])
+  assert.deepEqual(C.contentParts([message('m1', { html: appleForward('Début du message réexpédié :', 'De'), subject: 'Fwd: x' })]).parts.map((p) => p.text), ['FYI'])
+})
+
+test('forwards: never self (the person\'s own forward), and the pictures inside a forward are not sent', () => {
+  const own = C.contentParts([message('m1', { html: gmailForward('Forwarded message', 'From'), from: 'Me <me@example.com>' })], { account: 'me@example.com' }).parts
+  assert.deepEqual(own.map((p) => [p.self, p.forwarded]), [[true, undefined], [undefined, true]])
+  const html = '<div>See the chart: <img src="cid:mine@x"></div><div class="gmail_quote"><div class="gmail_attr">---------- Forwarded message ---------<br>From: Bob</div><div>Theirs: <img src="cid:theirs@x"></div></div>'
+  const c = C.messageContent(message('m1', { html, parts: [image('2', 'image/png', { cid: 'mine@x' }), image('3', 'image/png', { cid: 'theirs@x' })] }))
+  assert.deepEqual([...c.cids], ['mine@x'])
+  assert.equal(c.forward.from, 'Bob')
+})
+
+test('forwards: over 50,000 in all, a message and its forward go as one unit; the opening keeps its forward', () => {
+  const body = (tag) => `${tag} ${'x'.repeat(8990)}`
+  const opening = message('m0', { html: gmailForward('Forwarded message', 'From', body('F0')), at: 1000 })
+  const middle = [1, 2, 3, 4, 5].map((i) => message(`m${i}`, { html: i === 2 ? gmailForward('Forwarded message', 'From', body('F2')).replace('<div>FYI</div>', `<div>${body('M2')}</div>`) : `<p>${body(`M${i}`)}</p>`, at: 1000 + i }))
+  const last = message('m6', { html: `<p>${body('M6')}</p>`, at: 2000 })
+  const r = C.contentParts([opening, ...middle, last])
+  const tags = r.parts.map((p) => (p.forwarded ? 'F' : 'M') + (/(?:^|\n)([MF]\d) /.exec(p.text) || [, 'FYI'])[1])
+  // 9,1xx (the opening and its forward) + 5 x 9,000 + 9,000 (M2's forward) + 9,000 = over 72,000: M1 goes, then M2 with F2.
+  assert.deepEqual(tags, ['MFYI', 'FF0', 'MM3', 'MM4', 'MM5', 'MM6'])
+  assert.ok(r.parts.reduce((n, p) => n + p.text.length, 0) <= C.TOTAL_MAX)
 })
