@@ -15,6 +15,10 @@
 //   sender (display name, else address), `time` its message's, never `self` (the forwarded words are not the
 //   account's even when the person forwarded them). Its header lines stay in its text (the original date and
 //   subject), the marker line goes. Its pictures are not sent (the newest message's own only, as before).
+//   That `from` is a claim: anyone can type a forward header into a mail, and nothing here checks it against
+//   a real message. It stays a plain name (the contract's `from` is a display name, ≤ 120, and a reader that
+//   does not know `forwarded` shows it as one); `forwarded: true` is the label that says so, and a reader that
+//   presents senders as known (a model's trusted facts) must say "as the forward claims" for such a part.
 // - Caps: a part 10,000 characters, cut at its end; then the oldest messages go whole, each with its forward (one
 //   unit: a forward kept without its message, or the reverse, would say something the thread did not), until the
 //   total is at most 50,000, except the first (the thread's opening, which is often "FYI, see below"), which stays.
