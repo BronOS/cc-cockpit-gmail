@@ -299,6 +299,16 @@ test('forwards: a forward of a message the thread already has (the person\'s "Fw
   assert.equal(C.contentParts([other, fwd]).parts.filter((p) => p.forwarded).length, 1)
   const short = message('m0', { html: '<div>Hi Alice,</div>', from: 'Sample Sender <bob@example.com>', at: 1000 })
   assert.equal(C.contentParts([short, fwd]).parts.filter((p) => p.forwarded).length, 1)
+  // Bob's later mail Y, forwarded into the thread, repeats X under new text of its own: Y is news, sent whole.
+  const yBody = '<p>Update: the move is now on Monday, not Friday, because the vendor slipped a week. Please tell the team before the standup.</p><p>My earlier mail, for reference:</p>' + xHtml
+  const yFwd = message('m2', { html: s.html.replace(xHtml, yBody), from: 'Alice Example <alice@example.com>', subject: 'Fwd: Sample subject', at: 9000 })
+  // It does hold X whole (what the old check dropped it for).
+  const xFlat = C.contentParts([x]).parts[0].text.replace(/\s+/g, ' ').trim()
+  assert.ok(C.contentParts([yFwd]).parts.find((p) => p.forwarded).text.replace(/\s+/g, ' ').includes(xFlat), 'Y repeats X whole')
+  const ry = C.contentParts([x, yFwd])
+  const fy = ry.parts.filter((p) => p.forwarded)
+  assert.equal(fy.length, 1, 'the forward of Y is kept')
+  assert.match(fy[0].text, /the move is now on Monday/)
   // A forward first, its original after it (not this case): both go.
   assert.equal(C.contentParts([fwd, x]).parts.filter((p) => p.forwarded).length, 1)
 })
