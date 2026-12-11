@@ -317,9 +317,26 @@ test('forwards: a forward of a message the thread already has (the person\'s "Fw
     assert.equal(kept.length, 1, news)
     assert.ok(kept[0].text.includes(news), news)
   }
+  // Text after X inside the forward's fold (the fixture's quote closes with its last two divs).
+  const end = xHtml.lastIndexOf('</div></div>')
+  const afterX = (extra) => xHtml.slice(0, end) + extra + xHtml.slice(end)
+  // News beside an attribution or after a sign-off: judged line by line, kept.
+  for (const [label, body] of [
+    ['news above an attribution', '<p>CORRECTION: it moved to Tuesday.</p><p>On Mon, Bob B wrote:</p>' + xHtml],
+    ['a short reply above the same attribution', '<p>No. Cancelled.</p><p>On Mon, Bob B wrote:</p>' + xHtml],
+    ['a P.S. after the sign-off', afterX('<p>Sent from my iPhone</p><p>P.S. Actually it moved to Tuesday.</p>')],
+    ['a P.S. on the sign-off\'s line', afterX('<p>Sent from my iPhone P.S. Actually it moved to Tuesday.</p>')],
+    ['news with an attribution on its line', '<p>CORRECTION: it moved to Tuesday. On Mon, Bob B wrote:</p>' + xHtml],
+  ]) {
+    const nf = message('m3', { html: s.html.replace(xHtml, body), from: 'Alice Example <alice@example.com>', subject: 'Fwd: Sample subject', at: 9000 })
+    const kept = C.contentParts([x, nf]).parts.filter((p) => p.forwarded)
+    assert.equal(kept.length, 1, label)
+    assert.match(kept[0].text, /Tuesday|Cancelled/, label)
+  }
   // Only an attribution, a sign-off and punctuation besides the repeat: nothing new, dropped.
   for (const extra of ['<p>On Mon, Aug 11, 2025 at 4:20 PM Sample Sender &lt;bob@example.com&gt; wrote:</p>', '<p>--</p><p>Sent from my iPhone</p>', '<p>---</p>']) {
-    const nf = message('m3', { html: s.html.replace(xHtml, xHtml + extra), from: 'Alice Example <alice@example.com>', subject: 'Fwd: Sample subject', at: 9000 })
+    const nf = message('m3', { html: s.html.replace(xHtml, afterX(extra)), from: 'Alice Example <alice@example.com>', subject: 'Fwd: Sample subject', at: 9000 })
+    assert.ok(C.contentParts([nf]).parts.find((p) => p.forwarded).text.includes(extra.includes('iPhone') ? 'iPhone' : extra.includes('wrote') ? 'wrote:' : '---'), 'the extra is in the forward: ' + extra)
     assert.equal(C.contentParts([x, nf]).parts.filter((p) => p.forwarded).length, 0, extra)
   }
   // A forward first, its original after it (not this case): both go.
