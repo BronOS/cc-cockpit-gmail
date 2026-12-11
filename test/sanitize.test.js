@@ -264,6 +264,7 @@ test('comments: closed comments with only one terminator kind stay linear and en
   assert.deepEqual(texts('<!-- a --!> one <!-- b --> two <!-- c --!> three'), [' one ', ' two ', ' three'])
   assert.deepEqual(texts('<!-- a --> one <!-- b --> two --!> three'), [' one ', ' two --!> three'])
   assert.deepEqual(texts('x<!-- never closed --> y <!-- open'), ['x', ' y '])
+  assert.deepEqual(texts('<!-- x -->a<!--!>b-->c'), ['a', 'c']) // a remembered terminator before i + 4 is searched again
 })
 
 // A deterministic PRNG so a failure reproduces.
