@@ -424,7 +424,9 @@ footer above quoted history, and a mail's own collapsible sections (`<details>`)
 **Forwarded mail (0.11.0, `forwarded`).** With `content` the feed also lists `forwarded`: a mail forwarded inside a
 message is not cut with the quoted history but sent as its own part right after that message, marked `forwarded: true`,
 with `from` the forwarded mail's sender (from its header) and `time` the forwarding message's. Its header lines (From,
-Date, Subject, To) stay at the top of its text; the marker line goes. It is never marked `self`, its pictures are not
+Date, Subject, To) stay at the top of its text; the marker line goes. Its `from` is only what the forwarded header
+claims (anyone can write a forward header; nothing checks it), so `forwarded: true` also means "this sender is
+claimed", and a reader that presents senders as known should say so. It is never marked `self`, its pictures are not
 sent, and a message and its forward are dropped together when the 50,000 cap drops the oldest. Recognised: Gmail's
 "---------- Forwarded message ---------" header, Apple Mail's "Begin forwarded message:" quote, and Outlook on the web
 when the message's Subject starts with a forward prefix (`Fwd:`, `FW:`, `WG:`, `Пересл:`; "RE: FW:" is a reply), with
