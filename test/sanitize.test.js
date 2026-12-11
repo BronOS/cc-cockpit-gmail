@@ -252,6 +252,20 @@ test('the tokenizer is linear and drops a tag cut by the end of the input', () =
   assert.ok(Date.now() - t0 < 3000, 'no quadratic blow-up')
 })
 
+test('comments: closed comments with only one terminator kind stay linear and end at the right place', () => {
+  // Many closed comments and no `--!>` anywhere (or the reverse): each comment searched the rest of the input for the
+  // missing terminator, so a 400 KB mail held the host about 22 s.
+  const t0 = Date.now()
+  tokenize('<!-- x -->'.repeat(40000) + 'a')
+  tokenize('<!-- x --!>'.repeat(40000) + 'a')
+  assert.ok(Date.now() - t0 < 3000, `took ${Date.now() - t0} ms`)
+  // Whichever terminator comes first ends each comment, and text between comments is kept.
+  const texts = (s) => tokenize(s).filter((t) => t.type === 'text').map((t) => t.text)
+  assert.deepEqual(texts('<!-- a --!> one <!-- b --> two <!-- c --!> three'), [' one ', ' two ', ' three'])
+  assert.deepEqual(texts('<!-- a --> one <!-- b --> two --!> three'), [' one ', ' two --!> three'])
+  assert.deepEqual(texts('x<!-- never closed --> y <!-- open'), ['x', ' y '])
+})
+
 // A deterministic PRNG so a failure reproduces.
 function rng(seed) {
   let s = seed >>> 0

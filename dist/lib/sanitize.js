@@ -115,6 +115,8 @@ function tokenize(s) {
   const out = []
   const n = s.length
   let i = 0
+  let endA = -2 // the next `-->` at or after the last search (-2: not searched yet, -1: none left)
+  let endB = -2 // the same for `--!>`
   const text = (t) => {
     if (t) out.push({ type: 'text', text: t })
   }
@@ -138,8 +140,13 @@ function tokenize(s) {
           i += 6
           continue
         }
-        const a = s.indexOf('-->', i + 4)
-        const b = s.indexOf('--!>', i + 4)
+        // Each terminator's next position is remembered: searching the rest of the input afresh for every comment
+        // was quadratic when one of the two never occurs (a 400 KB mail of `<!-- x -->` held the host 22 s).
+        // A remembered -1 stays valid, since i only moves forward.
+        if (endA !== -1 && endA < i + 4) endA = s.indexOf('-->', i + 4)
+        if (endB !== -1 && endB < i + 4) endB = s.indexOf('--!>', i + 4)
+        const a = endA
+        const b = endB
         if (a < 0 && b < 0) {
           i = n // an unclosed comment runs to the end
         } else if (b >= 0 && (a < 0 || b < a)) i = b + 4
