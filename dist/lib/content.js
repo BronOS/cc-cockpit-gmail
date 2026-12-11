@@ -158,40 +158,40 @@ function forwardBody(text) {
   return lines.slice(i)
 }
 
+// Bounds on the same-thread check (outsider text decides both sizes): a forward body over FORWARD_SCAN characters is
+// not compared at all (it is sent, cut as usual), and only the last EARLIER_SCAN messages' texts, each at most
+// EARLIER_TEXT_MAX characters, are compared. The comparison is whole lines through a Set, so it is linear in what it
+// reads: a substring search over the whole text went superlinear on near-miss texts (alerts differing by a number) and
+// held the host for seconds.
+const FORWARD_SCAN = 64 * 1024
+const EARLIER_SCAN = 20
+const EARLIER_TEXT_MAX = 64 * 1024
+
+/** A text's non-empty lines, spaces collapsed. */
+const linesOf = (text, flat) => text.split('\n').map(flat).filter(Boolean)
+
 /**
- * Whether a forward repeats what the thread already has. Its body's lines, spaces collapsed, are laid end to end with
- * each character's line kept; every earlier message's own text found there (at least SAME_MIN characters) is marked
- * covered. Then each line's uncovered part is judged on its own (noNews): dropped only when no line is news and one of
- * the texts taken out is from the sender the header names (or either sender is unknown).
+ * Whether a forward repeats what the thread already has. An earlier message (one of the last EARLIER_SCAN, its own text
+ * at least SAME_MIN characters) is repeated when every one of its lines is a line of the forward's body. Each body line
+ * that no repeated message has is judged on its own (noNews). Dropped only when no line is news and one repeated
+ * message is from the sender the header names (or either sender is unknown). In doubt (too big to compare, a line
+ * broken differently), the forward is kept.
  */
 function sameAsEarlier(forward, earlier, flat) {
-  const lines = forwardBody(forward.text).map(flat)
-  let text = ''
-  const lineOf = []
-  lines.forEach((l, i) => {
-    if (!l) return
-    if (text) {
-      text += ' '
-      lineOf.push(-1)
-    }
-    text += l
-    for (let j = 0; j < l.length; j++) lineOf.push(i)
-  })
-  const covered = new Uint8Array(text.length)
+  const body = forwardBody(forward.text)
+  if (body.reduce((n, l) => n + l.length + 1, 0) > FORWARD_SCAN) return false
+  const lines = body.map(flat).filter(Boolean)
+  const have = new Set(lines)
+  const covered = new Set()
   let sender = false
-  for (const e of earlier) {
-    if (e.flat.length < SAME_MIN) continue
-    let found = false
-    for (let at = text.indexOf(e.flat); at >= 0; at = text.indexOf(e.flat, at + e.flat.length)) {
-      covered.fill(1, at, at + e.flat.length)
-      found = true
-    }
-    if (found && (!forward.from || !e.from || forward.from === e.from)) sender = true
+  for (const e of earlier.slice(-EARLIER_SCAN)) {
+    if (e.size < SAME_MIN || e.size > EARLIER_TEXT_MAX) continue
+    if (!e.lines.every((l) => have.has(l))) continue
+    for (const l of e.lines) covered.add(l)
+    if (!forward.from || !e.from || forward.from === e.from) sender = true
   }
   if (!sender) return false
-  const left = lines.map(() => '')
-  for (let j = 0; j < text.length; j++) if (!covered[j] && lineOf[j] >= 0) left[lineOf[j]] += text[j]
-  return left.every(noNews)
+  return lines.every((l) => covered.has(l) || noNews(l))
 }
 
 /**
@@ -209,7 +209,7 @@ function contentParts(messages, o = {}) {
   let kept = [] // { i, parts, size, cids, whole }: a message's part and its forward's, one unit
   const mine = new Set()
   const textless = []
-  const earlier = [] // { from, flat }: each message's own text so far, for a forward of one of them
+  const earlier = [] // { from, size, lines }: each message's own text so far, for a forward of one of them
   const flat = (s) => s.replace(/\s+/g, ' ').trim()
   messages.forEach((raw, i) => {
     const m = compactMessage(raw)
@@ -227,7 +227,7 @@ function contentParts(messages, o = {}) {
     // A forward of a message this thread already has (the person's "Fwd: X" threaded with X): X is a part already, so
     // the forward would send its text twice. Before forwards were parts it was cut as a quote; it still is.
     const again = c.forward && sameAsEarlier(c.forward, earlier, flat)
-    if (c.text) earlier.push({ from: cut(m.from || m.address, FROM_MAX), flat: flat(c.text) })
+    if (c.text) earlier.push({ from: cut(m.from || m.address, FROM_MAX), size: c.text.length, lines: c.text.length <= EARLIER_TEXT_MAX ? linesOf(c.text, flat) : [] })
     if (c.forward && !again) {
       const f = { text: cut(c.forward.text, PART_MAX) }
       if (c.forward.from) f.from = c.forward.from
