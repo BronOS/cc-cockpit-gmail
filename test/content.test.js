@@ -256,6 +256,21 @@ test('forwards: never self (the person\'s own forward), and the pictures inside 
   assert.equal(c.forward.from, 'Bob')
 })
 
+test('forwards: a hostile header line does not stall the host (a "From:" then 40,000 U+3000 and a CR took 3 s)', () => {
+  const wide = String.fromCharCode(0x3000).repeat(40000)
+  for (const end of ['&#13;', '']) {
+    const html = `<div>FYI</div><div class="gmail_quote"><div class="gmail_attr">---------- Forwarded message ---------<br>From:${wide}${end}<br>Date: x<br></div><div>Body</div></div>`
+    const t0 = Date.now()
+    const c = C.messageContent(message('m1', { html, subject: 'Fwd: x' }))
+    // Linear is a few ms; the quadratic match was 3 s here. The margin keeps a loaded machine from failing it.
+    assert.ok(Date.now() - t0 < 500, `took ${Date.now() - t0} ms`)
+    assert.ok(c.forward, 'the forward is still its own part')
+    assert.equal(c.forward.from, undefined, 'a sender of only whitespace is no sender')
+  }
+  // A real sender line still gives its name.
+  assert.equal(C.messageContent(message('m1', { html: gmailForward('Forwarded message', 'From'), subject: 'Fwd: x' })).forward.from, 'Ivan Petrov')
+})
+
 test('forwards: over 50,000 in all, a message and its forward go as one unit; the opening keeps its forward', () => {
   const body = (tag) => `${tag} ${'x'.repeat(8990)}`
   const opening = message('m0', { html: gmailForward('Forwarded message', 'From', body('F0')), at: 1000 })

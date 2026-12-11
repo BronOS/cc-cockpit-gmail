@@ -87,8 +87,13 @@ function tightHeader(lines) {
   return [...lines.slice(0, end).filter((l) => l.trim()), ...lines.slice(end)]
 }
 
-// The forward header's sender line, in the languages sanitize.js knows the markers in.
-const FROM_LINE = /^\s*(?:from|от|von)\s*:\s*(.+)$/iu
+// The forward header's sender line, in the languages sanitize.js knows the markers in. Matched on a line cut to
+// FROM_LINE_MAX first, with nothing after the colon that overlaps (the value is trimmed after): the forward is an
+// outsider's text, uncut until the part cap, and the old `\s*:\s*(.+)$` backtracked quadratically on a "From:" and
+// a long run of whitespace tidyText does not fold (U+3000) ended by a CR, 3 s for 40,000 characters in the
+// window's one plugin host, where no timeout can interrupt it.
+const FROM_LINE = /^\s*(?:from|от|von)\s*:(.*)$/iu
+const FROM_LINE_MAX = 300
 // The header is the first lines of the forward; a "From:" further down is the forwarded mail's own text.
 const HEADER_LINES = 8
 
@@ -105,7 +110,7 @@ function forwardOf(texts) {
   if (!text) return null
   const out = { text }
   for (const l of lines.slice(0, HEADER_LINES)) {
-    const m = FROM_LINE.exec(l)
+    const m = FROM_LINE.exec(l.slice(0, FROM_LINE_MAX))
     if (!m) continue
     const from = cut(displayName(parseAddress(m[1].trim())), FROM_MAX)
     if (from) out.from = from
