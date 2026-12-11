@@ -302,3 +302,30 @@ test('forwards: a forward of a message the thread already has (the person\'s "Fw
   // A forward first, its original after it (not this case): both go.
   assert.equal(C.contentParts([fwd, x]).parts.filter((p) => p.forwarded).length, 1)
 })
+
+test('forwards, plain text: the Russian and German Gmail markers make a forwarded part as the English one does', () => {
+  for (const [marker, label] of [['Пересылаемое сообщение', 'От'], ['Weitergeleitete Nachricht', 'Von'], ['Forwarded message', 'From']]) {
+    const plain = `See below.\n\n---------- ${marker} ---------\n${label}: Ivan Petrov <ivan@example.com>\nDate: Mon, Aug 11, 2025\n\nThe server moves on Friday.\n`
+    const r = C.contentParts([message('m1', { plain, subject: 'Fwd: move' })])
+    assert.deepEqual(r.parts.map((p) => [p.forwarded === true, p.from]), [[false, 'Ann Smith'], [true, 'Ivan Petrov']], marker)
+    assert.match(r.parts[1].text, /The server moves on Friday\./)
+    assert.doesNotMatch(r.parts[0].text, /server moves/)
+  }
+})
+
+test('forwards, plain text: a reply quoting a forward stays cut, its attribution in Russian too', () => {
+  for (const attribution of ['11.08.2025 16:20, Иван Петров пишет:', 'Иван Петров написал(а):', 'On Mon, Aug 11, 2025 Ivan Petrov <ivan@example.com> wrote:', 'Am 11.08.2025 schrieb Ivan Petrov:', 'Am Mo., 11. Aug. 2025 um 16:20 Uhr schrieb Ivan Petrov <ivan@example.com>:', 'пн, 11 авг. 2025 г. в 16:20, Иван Петров <ivan@example.com>:']) {
+    const plain = `Thanks, done.\n\n${attribution}\n> ---------- Пересылаемое сообщение ---------\n> От: Bob <bob@example.com>\n>\n> The server moves on Friday.\n`
+    const r = C.contentParts([message('m1', { plain, subject: 'Re: move' })])
+    assert.deepEqual(r.parts.map((p) => p.forwarded === true), [false], attribution)
+    assert.doesNotMatch(r.parts[0].text, /server moves/, attribution)
+  }
+})
+
+test('forwards, plain text: a long hostile line does not stall the marker or attribution checks', () => {
+  const sp = String.fromCharCode(0x3000)
+  const plain = 'x\n\n' + '-'.repeat(20) + sp.repeat(40000) + '\n' + ' '.repeat(40000) + 'wrote' + sp.repeat(40000) + '\n> quoted\n'
+  const t0 = Date.now()
+  C.contentParts([message('m1', { plain })])
+  assert.ok(Date.now() - t0 < 500, `took ${Date.now() - t0} ms`)
+})

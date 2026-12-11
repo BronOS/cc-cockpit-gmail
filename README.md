@@ -435,9 +435,11 @@ show` look as before. A plugin that does not know the field reads the forward as
 in another language stays a cut quote; Outlook desktop's quoted history (a header block with no marker) is not cut at
 all, so a forward there stays inside its message's text; a plain-text Apple forward quoted from its first line stays
 one part, as before. A forward of a message the same thread already has (your "Fwd: X" threaded with X) is not sent
-again: X is its own part already. A plain-text mail (no HTML part) knows only the English marker, so a plain Russian or
-German forward stays inside its message's part (nothing is lost); and a plain reply whose "wrote:" line is not one of the English, German, French or
-Spanish forms keeps a forward it quotes as a `forwarded` part.
+again: X is its own part already. A plain-text mail (no HTML part) knows Gmail's
+marker in the same three languages; a plain reply's attribution line is known in English, German, French, Spanish and
+Russian ("wrote:", "schrieb", "a écrit", "escribió", "пишет:", "написал(а):", or a line ending in the sender's
+address and a colon, as Gmail writes it in Russian and German), and a forward that reply quotes stays cut. A reply
+whose attribution is in none of these keeps a forward it quotes as a `forwarded` part.
 
 **Thread overlays.** A thread (and, with `alertGroupsInInbox` on, an alert group) opens with the overlay type `inbox-item { source: "bronos.gmail", id }`
 (the window starts at once, before the thread is read). On an app that has `ctx.overlay.buttons`, the window of one of
