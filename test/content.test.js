@@ -412,3 +412,21 @@ test('plain text: a Russian or German Gmail attribution wrapped at the address i
     assert.doesNotMatch(t, /earlier text/)
   }
 })
+
+test('forwards: the same-thread check stays bounded on near-miss texts from one outsider (a slow search held the host for seconds)', () => {
+  const words = (n, seed) => Array.from({ length: n }, (_, j) => 'w' + ((j * 7 + seed) % 97)).join(' ')
+  // Texts that differ only by a number before a long shared run: alerts, the slow case for a substring search.
+  const textOf = (i, n) => 'x'.repeat(300) + i + ' ' + words(n, 3)
+  const out = 'Alert Bot <alerts@outsider.example>'
+  for (const [k, n, misses] of [[31, 1500, 150], [20, 40, 20]]) {
+    const thread = Array.from({ length: k }, (_, i) => message('m' + i, { plain: textOf(i, n), from: out, at: 1000 + i }))
+    const body = [...Array.from({ length: misses }, (_, j) => textOf(1000 + j, n)), ...Array.from({ length: k }, (_, i) => textOf(i, n))].join('\n\n')
+    const fwd = message('f', { plain: 'FYI\n\n---------- Forwarded message ---------\nFrom: ' + out + '\n\n' + body, from: out, subject: 'Fwd: alerts', at: 9000 })
+    const t0 = Date.now()
+    const r = C.contentParts([...thread, fwd])
+    const ms = Date.now() - t0
+    assert.ok(ms < 1500, `k=${k}, ${body.length} characters: took ${ms} ms`)
+    // The near-misses are news: the forward is kept either way.
+    assert.ok(r.parts.some((p) => p.forwarded), `k=${k}`)
+  }
+})
