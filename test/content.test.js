@@ -339,3 +339,18 @@ test('forwards, plain text: a long hostile line does not stall the marker or att
   C.contentParts([message('m1', { plain })])
   assert.ok(Date.now() - t0 < 500, `took ${Date.now() - t0} ms`)
 })
+
+test('plain text: a body line ending in an address and a colon is not an attribution unless a quote block follows it', () => {
+  for (const line of ['Please write to bob@example.com:', 'Please write to Bob <bob@example.com>:']) {
+    const plain = `Hi,\n\n${line}\n- the date\n- the room\n\nThanks\n`
+    const r = C.contentParts([message('m1', { plain })])
+    assert.equal(r.parts.length, 1, line)
+    assert.match(r.parts[0].text, /- the date/, line)
+    assert.match(r.parts[0].text, /Thanks/, line)
+  }
+  // Only right before the trailing quote block does it count, and then only that line joins the quote.
+  const quoted = 'Hi,\n\nPlease write to Bob <bob@example.com>:\n- the date\n\nBob <bob@example.com>:\n> earlier text\n'
+  const t = C.contentParts([message('m1', { plain: quoted })]).parts[0].text
+  assert.match(t, /- the date/)
+  assert.doesNotMatch(t, /earlier text/)
+})

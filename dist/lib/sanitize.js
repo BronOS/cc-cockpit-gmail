@@ -1205,7 +1205,9 @@ function isAttribution(line) {
   if (ATTRIBUTION_ENDS.some((e) => s.endsWith(e))) return true
   // Gmail in Russian and German names the sender's address last, with no verb after it: "пн, 11 авг. 2025 г. в 16:20,
   // Иван <ivan@example.com>:", "Am Mo., 11. Aug. 2025 um 16:20 Uhr schrieb Ivan <ivan@example.com>:". Any line right
-  // before the quote ending in an address and a colon reads as one.
+  // before the quote ending in an address and a colon reads as one. Only ever asked about the last non-blank line before
+  // the trailing `>` block (textToHtml), so a body line such as "Please write to bob@example.com:" before a list is
+  // never one.
   if (s.endsWith('>:') && s.includes('@')) return true
   // German with the name only: "Am 11.08.2025 schrieb Ivan Petrov:".
   const head = all.slice(0, 300).trimStart().toLowerCase()
