@@ -1211,6 +1211,14 @@ function isDated(line) {
   return false
 }
 
+/**
+ * An attribution line as a mail client writes it: an attribution form (isAttribution) that also carries a date or
+ * time outside the address, or opens with English "On …". The person's own note ("Here is what Bob wrote:") does not.
+ */
+function isClientAttribution(line) {
+  return isAttribution(line) && (isDated(line) || /^\s*on\s/i.test(String(line)))
+}
+
 function isAttribution(line) {
   const all = String(line)
   const s = all.slice(-80).trimEnd().toLowerCase()
@@ -1270,7 +1278,7 @@ function textToHtml(text, o = {}) {
     // makes that block a reply's quote.
     const firstQuoted = lines.slice(q).find((l) => l.replace(/^\s*>/, '').trim())
     const markerFirst = Boolean(firstQuoted) && isForwardMarker(firstQuoted.replace(/^\s*>\s?/, ''))
-    if (k >= 0 && isAttribution(lines[k]) && (!markerFirst || isDated(attribution) || /^\s*on\s/i.test(attribution))) q = wrapped ? k - 1 : k
+    if (k >= 0 && isAttribution(lines[k]) && (!markerFirst || isClientAttribution(attribution))) q = wrapped ? k - 1 : k
   }
   let forward = false
   if (orig >= 0 && (q < 0 || orig < q)) {
@@ -1297,4 +1305,4 @@ function textToHtml(text, o = {}) {
   return paragraphs(body) + (inner ? `\n${fold(inner, forward)}` : '')
 }
 
-module.exports = { tokenize, parse, sanitizeHtml, sanitizeOriginal, htmlToText, textToHtml, isForwardSubject, isForwardMarker, isAttribution, linkify, safeHref, cidKey, isLayoutTable, remoteAssetId, attrText, isMinor, ALLOWED, RENAME, DROP, MAX_INPUT, MAX_DEPTH, FOOTER_SIGNAL }
+module.exports = { tokenize, parse, sanitizeHtml, sanitizeOriginal, htmlToText, textToHtml, isForwardSubject, isForwardMarker, isAttribution, isClientAttribution, linkify, safeHref, cidKey, isLayoutTable, remoteAssetId, attrText, isMinor, ALLOWED, RENAME, DROP, MAX_INPUT, MAX_DEPTH, FOOTER_SIGNAL }

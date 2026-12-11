@@ -31,7 +31,7 @@
 // - No text at all (an empty mail) is `parts: []`, not null: null means "not now, ask again", and an
 //   empty mail would be asked about forever. The caller makes its line from the title and preview.
 
-const { sanitizeHtml, htmlToText, textToHtml, isForwardSubject, isForwardMarker, isAttribution } = require('./sanitize')
+const { sanitizeHtml, htmlToText, textToHtml, isForwardSubject, isForwardMarker, isClientAttribution } = require('./sanitize')
 const { walkMessage } = require('./mime')
 const { compactMessage, parseAddress, displayName } = require('./model')
 const { RASTER } = require('./images')
@@ -125,23 +125,27 @@ function forwardOf(texts) {
 
 // A message's own text shorter than this never counts as forwarded again ("ok" is in many forwards).
 const SAME_MIN = 40
-// What a repeat may hold besides the thread's texts: an attribution line, a signature's sign-off, punctuation. Any
-// other words are news, however short ("No. Cancelled."), and the forward is sent whole.
-const SIGNATURE_STARTS = ['-- ', '—', 'sent from my ', 'get outlook for ', 'отправлено с ', 'отправлено из ', 'von meinem ', 'gesendet von ']
-const SIGNATURE_MAX = 120
+// What a repeat may hold besides the thread's texts, judged line by line (a flattened rest let news hide beside an
+// attribution or after a sign-off): a line with no letters, a mail client's attribution line, a short sign-off. Any
+// other line is news, however short ("No. Cancelled."), and the forward is sent whole. In doubt, it is kept.
+const SIGNATURE_STARTS = ['sent from my ', 'sent from outlook', 'get outlook for ', 'отправлено с ', 'отправлено из ', 'von meinem ', 'gesendet von ']
+// A sign-off is a few words ("Sent from my iPhone"): a longer line starting the same way carries more ("… P.S. …").
+const SIGNOFF_MAX = 40
 const hasLetter = (s) => /\p{L}/u.test(s)
-/** A piece of a forward left once the thread's texts are taken out that adds nothing (see SIGNATURE_STARTS). */
+/** One line of what a forward holds besides the thread's texts: true when it adds nothing. */
 function noNews(piece) {
   const p = piece.trim()
   if (!hasLetter(p)) return true
-  if (isAttribution(p)) return true
+  // "-- " before a name: the signature delimiter and the name, nothing more.
+  if (p.startsWith('-- ') && p.length <= SIGNOFF_MAX) return true
+  if (isClientAttribution(p)) return true
   const l = p.toLowerCase()
-  return p.length <= SIGNATURE_MAX && SIGNATURE_STARTS.some((s) => l.startsWith(s))
+  return p.length <= SIGNOFF_MAX && SIGNATURE_STARTS.some((s) => l.startsWith(s))
 }
 // The forward header's labels (the header lines are not the forwarded text): English, Russian, German.
 const HEADER_LABELS = new Set(['from', 'date', 'sent', 'subject', 'to', 'cc', 'от', 'дата', 'отправлено', 'тема', 'кому', 'копия', 'von', 'datum', 'gesendet', 'betreff', 'an'])
 
-/** The forward's text below its header lines. */
+/** The forward's lines below its header lines. */
 function forwardBody(text) {
   const lines = text.split('\n')
   let i = 0
@@ -151,24 +155,43 @@ function forwardBody(text) {
     const c = l.indexOf(':')
     if (c <= 0 || c > 20 || !HEADER_LABELS.has(l.slice(0, c).trim().toLowerCase())) break
   }
-  return lines.slice(i).join('\n')
+  return lines.slice(i)
 }
 
 /**
- * Whether a forward repeats what the thread already has: its body, with every earlier message's own text it holds
- * taken out (spaces collapsed, each at least SAME_MIN characters), leaves at most SAME_SLACK characters, and one of
- * those texts is from the sender its header names (or either sender is unknown).
+ * Whether a forward repeats what the thread already has. Its body's lines, spaces collapsed, are laid end to end with
+ * each character's line kept; every earlier message's own text found there (at least SAME_MIN characters) is marked
+ * covered. Then each line's uncovered part is judged on its own (noNews): dropped only when no line is news and one of
+ * the texts taken out is from the sender the header names (or either sender is unknown).
  */
 function sameAsEarlier(forward, earlier, flat) {
-  // The thread's texts are cut out on a line break of their own, so what is left splits into the pieces between.
-  let rest = flat(forwardBody(forward.text))
+  const lines = forwardBody(forward.text).map(flat)
+  let text = ''
+  const lineOf = []
+  lines.forEach((l, i) => {
+    if (!l) return
+    if (text) {
+      text += ' '
+      lineOf.push(-1)
+    }
+    text += l
+    for (let j = 0; j < l.length; j++) lineOf.push(i)
+  })
+  const covered = new Uint8Array(text.length)
   let sender = false
   for (const e of earlier) {
-    if (e.flat.length < SAME_MIN || !rest.includes(e.flat)) continue
-    rest = rest.split(e.flat).join('\n')
-    if (!forward.from || !e.from || forward.from === e.from) sender = true
+    if (e.flat.length < SAME_MIN) continue
+    let found = false
+    for (let at = text.indexOf(e.flat); at >= 0; at = text.indexOf(e.flat, at + e.flat.length)) {
+      covered.fill(1, at, at + e.flat.length)
+      found = true
+    }
+    if (found && (!forward.from || !e.from || forward.from === e.from)) sender = true
   }
-  return sender && rest.split('\n').every(noNews)
+  if (!sender) return false
+  const left = lines.map(() => '')
+  for (let j = 0; j < text.length; j++) if (!covered[j] && lineOf[j] >= 0) left[lineOf[j]] += text[j]
+  return left.every(noNews)
 }
 
 /**
