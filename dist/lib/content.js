@@ -123,6 +123,18 @@ function forwardOf(texts) {
   return out
 }
 
+// A message's own text shorter than this never counts as forwarded again ("ok" is in many forwards).
+const SAME_MIN = 40
+
+/**
+ * Whether a forward repeats an earlier message of the thread: its text holds that message's whole own text (spaces
+ * collapsed, at least SAME_MIN characters) and its header's sender is not someone else's.
+ */
+function sameAsEarlier(forward, earlier, flat) {
+  const text = flat(forward.text)
+  return earlier.some((e) => e.flat.length >= SAME_MIN && (!forward.from || !e.from || forward.from === e.from) && text.includes(e.flat))
+}
+
 /**
  * The parts of FeedContent, oldest first, within the caps; none when no message has any text. Then the
  * message whose pictures go along: the newest one still sent (after the total cap: a message the cap
@@ -138,6 +150,8 @@ function contentParts(messages, o = {}) {
   let kept = [] // { i, parts, size, cids, whole }: a message's part and its forward's, one unit
   const mine = new Set()
   const textless = []
+  const earlier = [] // { from, flat }: each message's own text so far, for a forward of one of them
+  const flat = (s) => s.replace(/\s+/g, ' ').trim()
   messages.forEach((raw, i) => {
     const m = compactMessage(raw)
     const c = messageContent(raw, o.bodies)
@@ -151,7 +165,11 @@ function contentParts(messages, o = {}) {
       if (mine.has(i)) p.self = true
       parts.push(p)
     }
-    if (c.forward) {
+    // A forward of a message this thread already has (the person's "Fwd: X" threaded with X): X is a part already, so
+    // the forward would send its text twice. Before forwards were parts it was cut as a quote; it still is.
+    const again = c.forward && sameAsEarlier(c.forward, earlier, flat)
+    if (c.text) earlier.push({ from: cut(m.from || m.address, FROM_MAX), flat: flat(c.text) })
+    if (c.forward && !again) {
       const f = { text: cut(c.forward.text, PART_MAX) }
       if (c.forward.from) f.from = c.forward.from
       if (m.at > 0) f.time = m.at

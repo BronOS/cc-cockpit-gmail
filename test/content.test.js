@@ -282,3 +282,23 @@ test('forwards: over 50,000 in all, a message and its forward go as one unit; th
   assert.deepEqual(tags, ['MFYI', 'FF0', 'MM3', 'MM4', 'MM5', 'MM6'])
   assert.ok(r.parts.reduce((n, p) => n + p.text.length, 0) <= C.TOTAL_MAX)
 })
+
+test('forwards: a forward of a message the thread already has (the person\'s "Fwd: X" threaded with X) is not sent again', () => {
+  const s = sample('forward-gmail')
+  // X: the forwarded mail itself, earlier in the same thread, from its sender.
+  const xHtml = s.html.slice(s.html.indexOf('<p>Hi Alice,</p>'))
+  const x = message('m0', { html: '<div>' + xHtml, from: 'Sample Sender <bob@example.com>', subject: 'Sample subject', at: 1000 })
+  const fwd = message('m1', { ...s, from: 'Alice Example <alice@example.com>', subject: 'Fwd: Sample subject', at: 5000 })
+  const r = C.contentParts([x, fwd])
+  assert.deepEqual(r.parts.map((p) => [p.from, p.forwarded === true]), [['Sample Sender', false], ['Alice Example', false]], JSON.stringify(r.parts))
+  assert.match(r.parts[0].text, /Sample forwarded text, line two/)
+  assert.match(r.parts[1].text, /^Sample cover note from the forwarder\./)
+  assert.equal(JSON.stringify(r.parts).split('Sample forwarded text, line two').length - 1, 1, 'its text once')
+  // Another sender's mail with the same text, or a short earlier text, does not count: the forward goes as before.
+  const other = message('m0', { html: '<div>' + xHtml, from: 'Someone Else <se@example.com>', at: 1000 })
+  assert.equal(C.contentParts([other, fwd]).parts.filter((p) => p.forwarded).length, 1)
+  const short = message('m0', { html: '<div>Hi Alice,</div>', from: 'Sample Sender <bob@example.com>', at: 1000 })
+  assert.equal(C.contentParts([short, fwd]).parts.filter((p) => p.forwarded).length, 1)
+  // A forward first, its original after it (not this case): both go.
+  assert.equal(C.contentParts([fwd, x]).parts.filter((p) => p.forwarded).length, 1)
+})
