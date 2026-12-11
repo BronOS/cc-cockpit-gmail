@@ -29,8 +29,11 @@ const { compactMessage, parseAddressList, displayName } = require('./model')
 const { partKey } = require('./images')
 const { stamp, cut } = require('./util')
 
-const QUOTE_FOLD = '<details><summary>Quoted text</summary>'
-const MAIL_QUOTE_FOLD = '<details><summary>··· quoted text</summary>'
+// The fold sanitize.js writes, by its opening tag: a plain fold, or a forward's (`class="mail-forward"`, the same
+// summary). Each keeps its own tag; only the summary changes for the mail window.
+const QUOTE_SUMMARY = '<summary>Quoted text</summary>'
+const MAIL_QUOTE_SUMMARY = '<summary>··· quoted text</summary>'
+const FOLD_TAGS = ['<details>', '<details class="mail-forward">']
 const REMOTE_BAR_PART = 'images-bar' // the bar's data-part: hidden by update() once the pictures are in
 const ACTION_SHOW = 'show-images'
 const ACTION_ALWAYS = 'always-sender'
@@ -267,7 +270,7 @@ function messageCard(raw, m, assets, bodies, x = {}) {
   if (!body.trim()) body = m.snippet ? `<p>${esc(m.snippet)}</p>` : '<p><em>(no text)</em></p>'
   // The mail window folds quoted history under a small "··· quoted text" (sanitize.js writes this exact fold; the
   // text Claude gets keeps its own words).
-  if (x.mail) body = body.split(QUOTE_FOLD).join(MAIL_QUOTE_FOLD)
+  if (x.mail) for (const tag of FOLD_TAGS) body = body.split(tag + QUOTE_SUMMARY).join(tag + MAIL_QUOTE_SUMMARY)
 
   // The original (x.original: its id, the window's Original view): the mail's own HTML and CSS,
   // in the original mode (sanitize.js sanitizeOriginal). None without an HTML part, with CSS over the

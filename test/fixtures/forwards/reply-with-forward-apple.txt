@@ -1,0 +1,25 @@
+Sample reply text, line one.
+
+Sample reply text, line two.
+
+Alice Example
+
+> On Jan 3, 2025, at 5:40 PM, Bob Example <bob@example.com> wrote:
+> 
+>> Begin forwarded message:
+>>
+>> From: Carol Example <carol@example.com>
+>> Subject: Sample subject
+>> Date: January 3, 2025 at 5:38:44 PM EST
+>> To: bob@example.com
+>> Cc: dave@example.com
+>>
+>> Sample forwarded text, line one.
+>>
+>> Sample forwarded text, line two:
+>>
+>> - Sample item one
+>> - Sample item two
+>>
+>> Sample forwarded text, line three.
+>

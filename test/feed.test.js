@@ -239,7 +239,7 @@ test('the plugin provides inbox-feed v2 with the contract\'s methods and describ
   const { feed, h } = boot({ project: { unreadDays: 7, readDays: 3 } })
   assert.deepEqual(Object.keys(feed).sort(), ['act', 'content', 'describe', 'features', 'snapshot'])
   assert.deepEqual(await feed.describe(), { label: 'Mail', badge: 'MAIL', color: 'red', kind: 'mail', scope: 'unread of the last 7 days + read of the last 3 days' })
-  assert.deepEqual(await feed.features(), ['content'])
+  assert.deepEqual(await feed.features(), ['content', 'forwarded'])
   await h.stop()
 })
 
@@ -857,7 +857,7 @@ test('the share setting: off leaves content out of features() and content answer
   assert.equal(fullReads(b).length, before, 'nothing read')
   await b.ctx.changeSettings({ alertSenders: ['alerts@example.com'], shareFullItems: true })
   assert.equal(lastOf(b, 'sync').length, n + 2)
-  assert.deepEqual(await b.feed.features(), ['content'])
+  assert.deepEqual(await b.feed.features(), ['content', 'forwarded'])
   await b.h.S.polling
   assert.ok(await b.feed.content(T.t1))
   await b.h.stop()

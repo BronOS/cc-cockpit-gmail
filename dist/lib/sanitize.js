@@ -115,6 +115,8 @@ function tokenize(s) {
   const out = []
   const n = s.length
   let i = 0
+  let endA = -2 // the next `-->` at or after the last search (-2: not searched yet, -1: none left)
+  let endB = -2 // the same for `--!>`
   const text = (t) => {
     if (t) out.push({ type: 'text', text: t })
   }
@@ -138,8 +140,13 @@ function tokenize(s) {
           i += 6
           continue
         }
-        const a = s.indexOf('-->', i + 4)
-        const b = s.indexOf('--!>', i + 4)
+        // Each terminator's next position is remembered: searching the rest of the input afresh for every comment
+        // was quadratic when one of the two never occurs (a 400 KB mail of `<!-- x -->` held the host 22 s).
+        // A remembered -1 stays valid, since i only moves forward.
+        if (endA !== -1 && endA < i + 4) endA = s.indexOf('-->', i + 4)
+        if (endB !== -1 && endB < i + 4) endB = s.indexOf('--!>', i + 4)
+        const a = endA
+        const b = endB
         if (a < 0 && b < 0) {
           i = n // an unclosed comment runs to the end
         } else if (b >= 0 && (a < 0 || b < a)) i = b + 4
@@ -427,6 +434,63 @@ function isHidden(node) {
   return /(^|;)display:none(!important)?(;|$)/.test(style) || /(^|;)visibility:hidden(!important)?(;|$)/.test(style) || /(^|;)max-height:0(px)?(!important)?(;|$)/.test(style) && /overflow:hidden/.test(style)
 }
 
+// A forwarded mail (content.js keeps it as its own part, the feed's `forwarded` feature): only a fold that exists anyway is
+// marked, never a new one, so the mail window and `ccc gmail show` stay as they were (the kit drops the class). The marker
+// lines are written in the forwarder's own language; English, Russian and German are known, any other stays a plain
+// quote (cut, as before). A sender can write a marker into a quote of its own; that only keeps its own text, which the
+// mail already shows.
+const GMAIL_FORWARD = /^-{2,}\s*(?:forwarded message|пересылаемое сообщение|weitergeleitete nachricht)\s*-{2,}$/iu
+const APPLE_FORWARD = /^(?:begin forwarded message|начало переадресованного сообщения|anfang der weitergeleiteten nachricht)\s*:$/iu
+// The first prefix of a Subject that says "forwarded": "Fwd:", "FW:", German "WG:", Russian "Пересл:". Only the
+// first, so "RE: FW: …" is a reply (its quoted forward stays cut).
+const FORWARD_SUBJECT = /^\s*(?:fwd?|wg|пересл)\.?\s*:/iu
+const FIRST_TEXT_VISITS = 200
+
+/** Whether a message's Subject marks it as a forward (Outlook on the web: its reply and forward folds look alike). */
+function isForwardSubject(subject) {
+  return FORWARD_SUBJECT.test(String(subject == null ? '' : subject))
+}
+
+/** Whether a line is a forward marker line (Gmail's or Apple Mail's, in a known language). */
+function isForwardMarker(line) {
+  const t = String(line == null ? '' : line).replace(/\s+/g, ' ').trim()
+  return GMAIL_FORWARD.test(t) || APPLE_FORWARD.test(t)
+}
+
+/**
+ * The first non-blank text of `node` itself, in document order, whitespace folded; '' past a bounded walk. A
+ * quote nested in it is not entered: Apple Mail's reply puts its "On … wrote:" in a blockquote of its own and the
+ * quoted mail in the next, so that one's first text is the inner forward's marker, and the forward is inside a
+ * quote (cut, as before).
+ */
+function firstText(node) {
+  const stack = [node]
+  let visits = 0
+  while (stack.length && visits++ < FIRST_TEXT_VISITS) {
+    const n = stack.pop()
+    if (n.text !== undefined) {
+      const t = n.text.replace(/\s+/g, ' ').trim()
+      if (t) return t
+      continue
+    }
+    const kids = n.children || []
+    for (let i = kids.length - 1; i >= 0; i--) if (kids[i].text !== undefined || !isQuote(kids[i])) stack.push(kids[i])
+  }
+  return ''
+}
+
+/**
+ * A quote that is a forward: Gmail's `gmail_quote` whose first text is its "---------- Forwarded message ---------"
+ * line (a reply's is "On … wrote:"), or Apple Mail's cite blockquote whose first text is "Begin forwarded message:"
+ * (inside the blockquote, as the real samples have it).
+ */
+function isForwardQuote(node) {
+  const cls = classes(node)
+  if (cls.includes('gmail_quote') || cls.includes('gmail_quote_container')) return GMAIL_FORWARD.test(firstText(node))
+  if (node.name === 'blockquote' && String(node.attrs.get('type') || '').toLowerCase() === 'cite') return APPLE_FORWARD.test(firstText(node))
+  return false
+}
+
 /** Gmail's, Apple Mail's and Yahoo's quoted history: the element itself is the quote. */
 function isQuote(node) {
   const cls = classes(node)
@@ -560,6 +624,8 @@ function sanitizeHtml(html, o = {}) {
     placeholder: r.mode === 'placeholder',
     loaded: typeof r.loaded === 'function' ? r.loaded : () => false,
     mail: Boolean(o.mail),
+    // The message's Subject says it is a forward (content.js, isForwardSubject): Outlook's fold is then the forward.
+    forward: o.forward === true,
   }
   const footer = o.foldFooter === false ? false : foldFooter(root)
   let out = children(root, { folded: false, inLink: false, table: null, pre: false }, c, 0)
@@ -764,7 +830,7 @@ function children(node, x, c, depth) {
       if (h >= 0 && kids[h].name === 'hr') k = h
       const before = kids.slice(0, k).map((n) => one(n, x, c, depth)).join('')
       const inner = kids.slice(k).map((n) => one(n, { ...x, folded: true }, c, depth)).join('')
-      return before + (inner.trim() ? fold(inner) : '')
+      return before + (inner.trim() ? fold(inner, c.forward) : '')
     }
   }
   let s = ''
@@ -772,8 +838,9 @@ function children(node, x, c, depth) {
   return s
 }
 
-function fold(inner) {
-  return `<details><summary>Quoted text</summary>${inner}</details>`
+/** A quote's fold; a forward's carries `mail-forward` (content.js keeps it), with the same summary. */
+function fold(inner, forward = false) {
+  return `<details${forward ? ' class="mail-forward"' : ''}><summary>Quoted text</summary>${inner}</details>`
 }
 
 function footerFold(inner) {
@@ -792,7 +859,7 @@ function one(n, x, c, depth) {
   if (!x.folded && isQuote(n)) {
     const inner = children(n, { ...x, folded: true }, c, depth + 1)
     if (!inner.trim()) return ''
-    return fold(n.name === 'blockquote' ? `<blockquote>${inner}</blockquote>` : inner)
+    return fold(n.name === 'blockquote' ? `<blockquote>${inner}</blockquote>` : inner, isForwardQuote(n))
   }
   if (name === 'img') return image(n, x, c)
   if (name === 'br') return '<br>'
@@ -1057,22 +1124,32 @@ const BLOCK = new Set(['p', 'div', 'br', 'tr', 'li', 'h1', 'h2', 'h3', 'h4', 'h5
  * parts and images left out (with `o.alts`, an image is its alt text), quoted history kept but marked.
  * `o.cut` (content.js, on sanitizeHtml's or textToHtml's output): every <details> is left out, which is
  * where those fold quoted history and the sender's footer; `o.assets`, a Set, gets the `data-asset` of
- * each picture the text keeps (which inline pictures the kept text shows).
+ * each picture the text keeps (which inline pictures the kept text shows). `o.forwards` (with `cut`), an
+ * array, gets the text of each forward's fold (`details.mail-forward`, its summary left out) instead of
+ * dropping it; a forward's pictures never go to `o.assets` (they are not the message's own).
  */
 function htmlToText(html, o = {}) {
   const { root } = parse(html)
-  const parts = []
-  const walk = (n, depth, inLink) => {
+  const forwards = o.cut && Array.isArray(o.forwards) ? o.forwards : null
+  const walk = (n, depth, inLink, parts, inForward) => {
     if (n.text !== undefined) {
       parts.push(n.text)
       return
     }
     if (depth > MAX_DEPTH || isHidden(n)) return
     const name = n.name
-    if (o.cut && name === 'details') return
+    if (o.cut && name === 'details') {
+      if (forwards && !inForward && classes(n).includes('mail-forward')) {
+        const own = []
+        for (const k of n.children || []) if (k.name !== 'summary') walk(k, depth + 1, inLink, own, true)
+        const text = tidyText(own)
+        if (text) forwards.push(text)
+      }
+      return
+    }
     if (name === 'br') return void parts.push('\n')
     if (name === 'img') {
-      if (o.assets && n.attrs.get('data-asset')) o.assets.add(n.attrs.get('data-asset'))
+      if (o.assets && !inForward && n.attrs.get('data-asset')) o.assets.add(n.attrs.get('data-asset'))
       // `o.alts`: a picture's alt as text (the Jira card reads "Backlog → Ready" where the arrow is a picture).
       if (o.alts) {
         const alt = attrText(n.attrs.get('alt') || '').replace(/\s+/g, ' ').trim()
@@ -1086,7 +1163,7 @@ function htmlToText(html, o = {}) {
     const quote = isQuote(n) || isOutlookQuoteStart(n)
     if (quote) parts.push('\n[quoted]\n')
     const start = parts.length
-    for (const k of n.children || []) walk(k, depth + 1, inLink || name === 'a')
+    for (const k of n.children || []) walk(k, depth + 1, inLink || name === 'a', parts, inForward)
     if (name === 'a' && !inLink) {
       const href = safeHref(decode(n.attrs.get('href') || ''))
       const shown = parts.slice(start).join('').trim()
@@ -1094,7 +1171,13 @@ function htmlToText(html, o = {}) {
     }
     if (BLOCK.has(name) && name !== 'li') parts.push('\n')
   }
-  walk(root, 0, false)
+  const parts = []
+  walk(root, 0, false, parts, false)
+  return tidyText(parts)
+}
+
+/** htmlToText's pieces as one text: runs of spaces folded, blank lines at most one. */
+function tidyText(parts) {
   return parts
     .join('')
     .replace(/[ \t ]+/g, ' ')
@@ -1118,6 +1201,46 @@ function linkify(text) {
   return out + esc(text.slice(at))
 }
 
+const MARKER_LINE_MAX = 200
+// How a reply's attribution line ends ("On Mon, Ann <a@x> wrote:"): English, German, French, Spanish and Russian
+// (Thunderbird's "пишет:", Mail.ru's and others' "написал(а):"). Compared as plain endings, no pattern: the line is the
+// sender's text and can be long.
+const ATTRIBUTION_ENDS = ['wrote:', 'schrieb:', 'a écrit:', 'a écrit :', 'escribió:', 'написал(а):', 'написал:', 'написала:', 'пишет:']
+// How a wrapped attribution's first line starts: English "On …", German "Am …".
+const ATTRIBUTION_START = /^\s*(?:on|am)\s/i
+/** A date or time in the line: a digit outside the address (an address may hold digits). */
+function isDated(line) {
+  let s = String(line).slice(0, 400)
+  const lt = s.indexOf('<')
+  const gt = lt >= 0 ? s.indexOf('>', lt) : -1
+  if (lt >= 0 && gt > lt) s = s.slice(0, lt) + s.slice(gt + 1)
+  for (const ch of s) if (ch >= '0' && ch <= '9') return true
+  return false
+}
+
+/**
+ * An attribution line as a mail client writes it: an attribution form (isAttribution) that also carries a date or
+ * time outside the address, or opens with English "On …". The person's own note ("Here is what Bob wrote:") does not.
+ */
+function isClientAttribution(line) {
+  return isAttribution(line) && (isDated(line) || /^\s*on\s/i.test(String(line)))
+}
+
+function isAttribution(line) {
+  const all = String(line)
+  const s = all.slice(-80).trimEnd().toLowerCase()
+  if (ATTRIBUTION_ENDS.some((e) => s.endsWith(e))) return true
+  // Gmail in Russian and German names the sender's address last, with no verb after it: "пн, 11 авг. 2025 г. в 16:20,
+  // Иван <ivan@example.com>:", "Am Mo., 11. Aug. 2025 um 16:20 Uhr schrieb Ivan <ivan@example.com>:". Any line right
+  // before the quote ending in an address and a colon reads as one. Only ever asked about the last non-blank line before
+  // the trailing `>` block (textToHtml), so a body line such as "Please write to bob@example.com:" before a list is
+  // never one.
+  if (s.endsWith('>:') && s.includes('@')) return true
+  // German with the name only: "Am 11.08.2025 schrieb Ivan Petrov:".
+  const head = all.slice(0, 300).trimStart().toLowerCase()
+  return head.startsWith('am ') && head.includes(' schrieb ') && s.endsWith(':')
+}
+
 function paragraphs(text) {
   const t = String(text).trim()
   if (!t) return ''
@@ -1129,14 +1252,21 @@ function paragraphs(text) {
 
 /**
  * A text/plain body as HTML paragraphs, with its trailing quoted history (`>` lines, an
- * "On ... wrote:" line before them, or Outlook's "-----Original Message-----") folded.
+ * "On ... wrote:" line before them, or Outlook's "-----Original Message-----") folded. The fold is a
+ * forward's (`mail-forward`, content.js keeps it) when it opens at a "Forwarded message" line, at an
+ * "Original Message" line of a message whose Subject says forward (`o.forward`), or when its first quoted
+ * line is Apple Mail's "Begin forwarded message:". Only a fold made anyway is marked.
  */
-function textToHtml(text) {
+function textToHtml(text, o = {}) {
   const t = String(text == null ? '' : text).replace(/\r\n?/g, '\n')
   if (!t.trim()) return ''
   const lines = t.split('\n')
   let q = -1
-  const orig = lines.findIndex((l) => /^\s*-{2,}\s*(original message|forwarded message)\s*-{2,}\s*$/i.test(l))
+  const ORIG = /^\s*-{2,}\s*(original message|forwarded message)\s*-{2,}\s*$/i
+  // Gmail's forward marker in the three known languages (GMAIL_FORWARD, as on the HTML path), tested on a line cut to
+  // MARKER_LINE_MAX: a marker is short, and nothing long reaches a pattern.
+  const fwdLine = (l) => l.length <= MARKER_LINE_MAX && GMAIL_FORWARD.test(l.replace(/\s+/g, ' ').trim())
+  const orig = lines.findIndex((l) => ORIG.test(l) || fwdLine(l))
   for (let k = lines.length - 1; k >= 0; k--) {
     const l = lines[k]
     if (/^\s*>/.test(l)) q = k
@@ -1146,9 +1276,27 @@ function textToHtml(text) {
     // The attribution line(s) right before the quote: "On Mon, Ann <a@x> wrote:" (wrapped onto two lines at most).
     let k = q - 1
     while (k >= 0 && !lines[k].trim()) k--
-    if (k >= 0 && /wrote:\s*$|schrieb:\s*$|a écrit\s*:\s*$|escribió:\s*$/i.test(lines[k])) q = k > 0 && /^on\s/i.test(lines[k - 1]) && !/^on\s/i.test(lines[k]) ? k - 1 : k
+    // Wrapped: the line before starts the attribution ("On …", "Am …") or ends where an address was cut ("… Иван <").
+    const wrapped = k > 0 && lines[k - 1].trim() !== '' && ((ATTRIBUTION_START.test(lines[k - 1]) && !ATTRIBUTION_START.test(lines[k])) || lines[k - 1].trimEnd().endsWith('<'))
+    const attribution = k >= 0 ? (wrapped ? lines[k - 1] + ' ' + lines[k] : lines[k]) : ''
+    // A forward marker opening the quote wins over a line that only reads like an attribution: the person's own note
+    // ("Here is what Bob wrote:", "Вот что Боб написал:") before an Apple-style quoted forward. A mail client's
+    // attribution carries the date or time, or (English) opens with "On …"; a note does neither, so only such a line
+    // makes that block a reply's quote.
+    const firstQuoted = lines.slice(q).find((l) => l.replace(/^\s*>/, '').trim())
+    const markerFirst = Boolean(firstQuoted) && isForwardMarker(firstQuoted.replace(/^\s*>\s?/, ''))
+    if (k >= 0 && isAttribution(lines[k]) && (!markerFirst || isClientAttribution(attribution))) q = wrapped ? k - 1 : k
   }
-  if (orig >= 0 && (q < 0 || orig < q)) q = orig
+  let forward = false
+  if (orig >= 0 && (q < 0 || orig < q)) {
+    q = orig
+    const m = ORIG.exec(lines[orig])
+    forward = m ? /forwarded/i.test(m[1]) || o.forward === true : true
+  } else if (q > 0 && /^\s*>/.test(lines[q])) {
+    // No attribution line ("On … wrote:" moved q onto it): a reply quoting a forward stays a quote.
+    const first = lines.slice(q).find((l) => /^\s*>/.test(l) && l.replace(/^\s*>/, '').trim())
+    forward = Boolean(first) && isForwardMarker(first.replace(/^\s*>\s?/, ''))
+  }
   if (q <= 0) return paragraphs(t)
   const body = lines.slice(0, q).join('\n')
   const rest = lines.slice(q)
@@ -1161,7 +1309,7 @@ function textToHtml(text) {
     .map((l) => l.replace(/^\s*> ?/, ''))
     .join('\n')
   const inner = paragraphs(attribution) + (quoted.trim() ? `<blockquote>${paragraphs(quoted)}</blockquote>` : '')
-  return paragraphs(body) + (inner ? `\n${fold(inner)}` : '')
+  return paragraphs(body) + (inner ? `\n${fold(inner, forward)}` : '')
 }
 
-module.exports = { tokenize, parse, sanitizeHtml, sanitizeOriginal, htmlToText, textToHtml, linkify, safeHref, cidKey, isLayoutTable, remoteAssetId, attrText, isMinor, ALLOWED, RENAME, DROP, MAX_INPUT, MAX_DEPTH, FOOTER_SIGNAL }
+module.exports = { tokenize, parse, sanitizeHtml, sanitizeOriginal, htmlToText, textToHtml, isForwardSubject, isForwardMarker, isAttribution, isClientAttribution, linkify, safeHref, cidKey, isLayoutTable, remoteAssetId, attrText, isMinor, ALLOWED, RENAME, DROP, MAX_INPUT, MAX_DEPTH, FOOTER_SIGNAL }

@@ -1,0 +1,13 @@
+> Begin forwarded message:
+>
+> From: bob@example.com
+> Subject: Sample subject
+> Date: January 14, 2025 at 12:02:25 PM EST
+> To: alice@example.com
+> Reply-To: bob@example.com
+>
+> Dear Alice Example
+>
+> Sample forwarded text, line one.
+>
+>
