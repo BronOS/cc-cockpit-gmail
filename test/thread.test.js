@@ -415,3 +415,16 @@ test('the "picture hidden" block is a PNG data URL the kit\'s frame takes (600 x
   assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [600, 150])
   assert.ok(HIDDEN_PICTURE.length < 10000, 'small enough to ship in the page')
 })
+
+test('mail window: a forward\'s fold (class mail-forward) gets the same "··· quoted text" summary as a plain fold, its class kept', () => {
+  const fs = require('node:fs')
+  const path = require('node:path')
+  const html = fs.readFileSync(path.join(__dirname, 'fixtures', 'forwards', 'forward-gmail.html'), 'utf8')
+  const at = Date.UTC(2026, 10, 6, 14, 9)
+  const d = threadDocument({ title: 'Fwd', mail: true, now: at, messages: [mailMsg('m1', { at, html, subject: 'Fwd: Q4 numbers' })] })
+  assert.match(d.html, /<details class="mail-forward"><summary>··· quoted text<\/summary>/)
+  assert.doesNotMatch(d.html, /<summary>Quoted text<\/summary>/, 'no fold left with the reader page\'s summary')
+  // The reader page (not the mail window) keeps "Quoted text" for both.
+  const r = threadDocument({ title: 'Fwd', now: at, messages: [mailMsg('m1', { at, html, subject: 'Fwd: Q4 numbers' })] })
+  assert.match(r.html, /<details class="mail-forward"><summary>Quoted text<\/summary>/)
+})
