@@ -1199,6 +1199,18 @@ const MARKER_LINE_MAX = 200
 // (Thunderbird's "пишет:", Mail.ru's and others' "написал(а):"). Compared as plain endings, no pattern: the line is the
 // sender's text and can be long.
 const ATTRIBUTION_ENDS = ['wrote:', 'schrieb:', 'a écrit:', 'a écrit :', 'escribió:', 'написал(а):', 'написал:', 'написала:', 'пишет:']
+// How a wrapped attribution's first line starts: English "On …", German "Am …".
+const ATTRIBUTION_START = /^\s*(?:on|am)\s/i
+/** A date or time in the line: a digit outside the address (an address may hold digits). */
+function isDated(line) {
+  let s = String(line).slice(0, 400)
+  const lt = s.indexOf('<')
+  const gt = lt >= 0 ? s.indexOf('>', lt) : -1
+  if (lt >= 0 && gt > lt) s = s.slice(0, lt) + s.slice(gt + 1)
+  for (const ch of s) if (ch >= '0' && ch <= '9') return true
+  return false
+}
+
 function isAttribution(line) {
   const all = String(line)
   const s = all.slice(-80).trimEnd().toLowerCase()
@@ -1249,7 +1261,16 @@ function textToHtml(text, o = {}) {
     // The attribution line(s) right before the quote: "On Mon, Ann <a@x> wrote:" (wrapped onto two lines at most).
     let k = q - 1
     while (k >= 0 && !lines[k].trim()) k--
-    if (k >= 0 && isAttribution(lines[k])) q = k > 0 && /^on\s/i.test(lines[k - 1]) && !/^on\s/i.test(lines[k]) ? k - 1 : k
+    // Wrapped: the line before starts the attribution ("On …", "Am …") or ends where an address was cut ("… Иван <").
+    const wrapped = k > 0 && lines[k - 1].trim() !== '' && ((ATTRIBUTION_START.test(lines[k - 1]) && !ATTRIBUTION_START.test(lines[k])) || lines[k - 1].trimEnd().endsWith('<'))
+    const attribution = k >= 0 ? (wrapped ? lines[k - 1] + ' ' + lines[k] : lines[k]) : ''
+    // A forward marker opening the quote wins over a line that only reads like an attribution: the person's own note
+    // ("Here is what Bob wrote:", "Вот что Боб написал:") before an Apple-style quoted forward. A mail client's
+    // attribution carries the date or time, or (English) opens with "On …"; a note does neither, so only such a line
+    // makes that block a reply's quote.
+    const firstQuoted = lines.slice(q).find((l) => l.replace(/^\s*>/, '').trim())
+    const markerFirst = Boolean(firstQuoted) && isForwardMarker(firstQuoted.replace(/^\s*>\s?/, ''))
+    if (k >= 0 && isAttribution(lines[k]) && (!markerFirst || isDated(attribution) || /^\s*on\s/i.test(attribution))) q = wrapped ? k - 1 : k
   }
   let forward = false
   if (orig >= 0 && (q < 0 || orig < q)) {
@@ -1276,4 +1297,4 @@ function textToHtml(text, o = {}) {
   return paragraphs(body) + (inner ? `\n${fold(inner, forward)}` : '')
 }
 
-module.exports = { tokenize, parse, sanitizeHtml, sanitizeOriginal, htmlToText, textToHtml, isForwardSubject, isForwardMarker, linkify, safeHref, cidKey, isLayoutTable, remoteAssetId, attrText, isMinor, ALLOWED, RENAME, DROP, MAX_INPUT, MAX_DEPTH, FOOTER_SIGNAL }
+module.exports = { tokenize, parse, sanitizeHtml, sanitizeOriginal, htmlToText, textToHtml, isForwardSubject, isForwardMarker, isAttribution, linkify, safeHref, cidKey, isLayoutTable, remoteAssetId, attrText, isMinor, ALLOWED, RENAME, DROP, MAX_INPUT, MAX_DEPTH, FOOTER_SIGNAL }

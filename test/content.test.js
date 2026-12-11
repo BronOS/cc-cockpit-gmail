@@ -309,6 +309,19 @@ test('forwards: a forward of a message the thread already has (the person\'s "Fw
   const fy = ry.parts.filter((p) => p.forwarded)
   assert.equal(fy.length, 1, 'the forward of Y is kept')
   assert.match(fy[0].text, /the move is now on Monday/)
+  // Short news under the repeat is still news: kept, whatever its length.
+  for (const news of ['No. Cancelled.', 'CORRECTION: it moved to Tuesday, ignore Friday.']) {
+    const body = '<p>' + news + '</p>' + xHtml
+    const nf = message('m3', { html: s.html.replace(xHtml, body), from: 'Alice Example <alice@example.com>', subject: 'Fwd: Sample subject', at: 9000 })
+    const kept = C.contentParts([x, nf]).parts.filter((p) => p.forwarded)
+    assert.equal(kept.length, 1, news)
+    assert.ok(kept[0].text.includes(news), news)
+  }
+  // Only an attribution, a sign-off and punctuation besides the repeat: nothing new, dropped.
+  for (const extra of ['<p>On Mon, Aug 11, 2025 at 4:20 PM Sample Sender &lt;bob@example.com&gt; wrote:</p>', '<p>--</p><p>Sent from my iPhone</p>', '<p>---</p>']) {
+    const nf = message('m3', { html: s.html.replace(xHtml, xHtml + extra), from: 'Alice Example <alice@example.com>', subject: 'Fwd: Sample subject', at: 9000 })
+    assert.equal(C.contentParts([x, nf]).parts.filter((p) => p.forwarded).length, 0, extra)
+  }
   // A forward first, its original after it (not this case): both go.
   assert.equal(C.contentParts([fwd, x]).parts.filter((p) => p.forwarded).length, 1)
 })
@@ -324,7 +337,7 @@ test('forwards, plain text: the Russian and German Gmail markers make a forwarde
 })
 
 test('forwards, plain text: a reply quoting a forward stays cut, its attribution in Russian too', () => {
-  for (const attribution of ['11.08.2025 16:20, Иван Петров пишет:', 'Иван Петров написал(а):', 'On Mon, Aug 11, 2025 Ivan Petrov <ivan@example.com> wrote:', 'Am 11.08.2025 schrieb Ivan Petrov:', 'Am Mo., 11. Aug. 2025 um 16:20 Uhr schrieb Ivan Petrov <ivan@example.com>:', 'пн, 11 авг. 2025 г. в 16:20, Иван Петров <ivan@example.com>:']) {
+  for (const attribution of ['11.08.2025 16:20, Иван Петров пишет:', '11.08.2025, 16:20, Иван Петров написал(а):', 'On Mon, Aug 11, 2025 Ivan Petrov <ivan@example.com> wrote:', 'Am 11.08.2025 schrieb Ivan Petrov:', 'Am Mo., 11. Aug. 2025 um 16:20 Uhr schrieb Ivan Petrov <ivan@example.com>:', 'пн, 11 авг. 2025 г. в 16:20, Иван Петров <ivan@example.com>:']) {
     const plain = `Thanks, done.\n\n${attribution}\n> ---------- Пересылаемое сообщение ---------\n> От: Bob <bob@example.com>\n>\n> The server moves on Friday.\n`
     const r = C.contentParts([message('m1', { plain, subject: 'Re: move' })])
     assert.deepEqual(r.parts.map((p) => p.forwarded === true), [false], attribution)
@@ -353,4 +366,32 @@ test('plain text: a body line ending in an address and a colon is not an attribu
   const t = C.contentParts([message('m1', { plain: quoted })]).parts[0].text
   assert.match(t, /- the date/)
   assert.doesNotMatch(t, /earlier text/)
+})
+
+test('forwards, plain text: the person\'s note ending like an attribution does not make a quoted forward a quote', () => {
+  const notes = ['Вот что Боб написал:', 'Forwarding the mail from Bob <bob@example.com>:', 'Am Montag schrieb mir Bob Folgendes:', 'Here is what Bob wrote:']
+  for (const note of notes) {
+    for (const marker of ['Begin forwarded message:', '---------- Forwarded message ---------']) {
+      const plain = `${note}\n\n> ${marker}\n>\n> From: Bob Example <bob@example.com>\n> Subject: move\n>\n> The server moves on Friday.\n`
+      const r = C.contentParts([message('m1', { plain, subject: 'Fwd: move' })])
+      const f = r.parts.find((p) => p.forwarded)
+      assert.ok(f, `${note} / ${marker}: ${JSON.stringify(r.parts)}`)
+      assert.match(f.text, /The server moves on Friday\./)
+      assert.match(r.parts[0].text, new RegExp(note.slice(0, 8)), 'the note stays the message\'s own text')
+    }
+  }
+  // A dated attribution (a mail client's) before the same block: a reply quoting a forward, cut as before.
+  for (const a of ['On Mon, Aug 11, 2025 at 4:20 PM Bob <bob@example.com> wrote:', '11.08.2025 16:20, Иван пишет:', 'Am Mo., 11. Aug. 2025 um 16:20 Uhr schrieb Bob <bob@example.com>:']) {
+    const plain = `Done.\n\n${a}\n> Begin forwarded message:\n>\n> From: Carol <c@example.com>\n> old news\n`
+    assert.deepEqual(C.contentParts([message('m1', { plain })]).parts.map((p) => p.forwarded === true), [false], a)
+  }
+})
+
+test('plain text: a Russian or German Gmail attribution wrapped at the address is cut whole, not half left in the body', () => {
+  for (const [l1, l2] of [['пн, 11 авг. 2025 г. в 16:20, Иван Петров <', 'ivan@example.com>:'], ['Am Mo., 11. Aug. 2025 um 16:20 Uhr schrieb Ivan Petrov <', 'ivan@example.com>:']]) {
+    const plain = `Thanks, done.\n\n${l1}\n${l2}\n> earlier text\n`
+    const t = C.contentParts([message('m1', { plain })]).parts[0].text
+    assert.doesNotMatch(t, /16:20/, l1)
+    assert.doesNotMatch(t, /earlier text/)
+  }
 })

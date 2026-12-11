@@ -31,7 +31,7 @@
 // - No text at all (an empty mail) is `parts: []`, not null: null means "not now, ask again", and an
 //   empty mail would be asked about forever. The caller makes its line from the title and preview.
 
-const { sanitizeHtml, htmlToText, textToHtml, isForwardSubject, isForwardMarker } = require('./sanitize')
+const { sanitizeHtml, htmlToText, textToHtml, isForwardSubject, isForwardMarker, isAttribution } = require('./sanitize')
 const { walkMessage } = require('./mime')
 const { compactMessage, parseAddress, displayName } = require('./model')
 const { RASTER } = require('./images')
@@ -125,9 +125,19 @@ function forwardOf(texts) {
 
 // A message's own text shorter than this never counts as forwarded again ("ok" is in many forwards).
 const SAME_MIN = 40
-// What a repeat may hold besides the thread's texts: an attribution line or two, a signature's leftovers. A forward
-// with more than this of its own is news (Bob's later mail that quotes his earlier one) and is sent whole.
-const SAME_SLACK = 80
+// What a repeat may hold besides the thread's texts: an attribution line, a signature's sign-off, punctuation. Any
+// other words are news, however short ("No. Cancelled."), and the forward is sent whole.
+const SIGNATURE_STARTS = ['-- ', '—', 'sent from my ', 'get outlook for ', 'отправлено с ', 'отправлено из ', 'von meinem ', 'gesendet von ']
+const SIGNATURE_MAX = 120
+const hasLetter = (s) => /\p{L}/u.test(s)
+/** A piece of a forward left once the thread's texts are taken out that adds nothing (see SIGNATURE_STARTS). */
+function noNews(piece) {
+  const p = piece.trim()
+  if (!hasLetter(p)) return true
+  if (isAttribution(p)) return true
+  const l = p.toLowerCase()
+  return p.length <= SIGNATURE_MAX && SIGNATURE_STARTS.some((s) => l.startsWith(s))
+}
 // The forward header's labels (the header lines are not the forwarded text): English, Russian, German.
 const HEADER_LABELS = new Set(['from', 'date', 'sent', 'subject', 'to', 'cc', 'от', 'дата', 'отправлено', 'тема', 'кому', 'копия', 'von', 'datum', 'gesendet', 'betreff', 'an'])
 
@@ -150,14 +160,15 @@ function forwardBody(text) {
  * those texts is from the sender its header names (or either sender is unknown).
  */
 function sameAsEarlier(forward, earlier, flat) {
+  // The thread's texts are cut out on a line break of their own, so what is left splits into the pieces between.
   let rest = flat(forwardBody(forward.text))
   let sender = false
   for (const e of earlier) {
     if (e.flat.length < SAME_MIN || !rest.includes(e.flat)) continue
-    rest = rest.split(e.flat).join(' ')
+    rest = rest.split(e.flat).join('\n')
     if (!forward.from || !e.from || forward.from === e.from) sender = true
   }
-  return sender && flat(rest).length <= SAME_SLACK
+  return sender && rest.split('\n').every(noNews)
 }
 
 /**
