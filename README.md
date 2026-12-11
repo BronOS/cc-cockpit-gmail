@@ -436,8 +436,8 @@ in another language stays a cut quote; Outlook desktop's quoted history (a heade
 all, so a forward there stays inside its message's text; a plain-text Apple forward quoted from its first line stays
 one part, as before. A forward of a message the same thread already has (your "Fwd: X" threaded with X) is not sent
 again: X is its own part already. A plain-text mail (no HTML part) knows only the English marker, so a plain Russian or
-German forward stays inside its message's part (nothing is lost); and a plain reply whose "wrote:" line is not in the
-English, Russian or German forms keeps a forward it quotes as a `forwarded` part.
+German forward stays inside its message's part (nothing is lost); and a plain reply whose "wrote:" line is not one of the English, German, French or
+Spanish forms keeps a forward it quotes as a `forwarded` part.
 
 **Thread overlays.** A thread (and, with `alertGroupsInInbox` on, an alert group) opens with the overlay type `inbox-item { source: "bronos.gmail", id }`
 (the window starts at once, before the thread is read). On an app that has `ctx.overlay.buttons`, the window of one of
