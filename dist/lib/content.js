@@ -125,14 +125,39 @@ function forwardOf(texts) {
 
 // A message's own text shorter than this never counts as forwarded again ("ok" is in many forwards).
 const SAME_MIN = 40
+// What a repeat may hold besides the thread's texts: an attribution line or two, a signature's leftovers. A forward
+// with more than this of its own is news (Bob's later mail that quotes his earlier one) and is sent whole.
+const SAME_SLACK = 80
+// The forward header's labels (the header lines are not the forwarded text): English, Russian, German.
+const HEADER_LABELS = new Set(['from', 'date', 'sent', 'subject', 'to', 'cc', 'от', 'дата', 'отправлено', 'тема', 'кому', 'копия', 'von', 'datum', 'gesendet', 'betreff', 'an'])
+
+/** The forward's text below its header lines. */
+function forwardBody(text) {
+  const lines = text.split('\n')
+  let i = 0
+  for (; i < lines.length; i++) {
+    const l = lines[i]
+    if (!l.trim()) continue
+    const c = l.indexOf(':')
+    if (c <= 0 || c > 20 || !HEADER_LABELS.has(l.slice(0, c).trim().toLowerCase())) break
+  }
+  return lines.slice(i).join('\n')
+}
 
 /**
- * Whether a forward repeats an earlier message of the thread: its text holds that message's whole own text (spaces
- * collapsed, at least SAME_MIN characters) and its header's sender is not someone else's.
+ * Whether a forward repeats what the thread already has: its body, with every earlier message's own text it holds
+ * taken out (spaces collapsed, each at least SAME_MIN characters), leaves at most SAME_SLACK characters, and one of
+ * those texts is from the sender its header names (or either sender is unknown).
  */
 function sameAsEarlier(forward, earlier, flat) {
-  const text = flat(forward.text)
-  return earlier.some((e) => e.flat.length >= SAME_MIN && (!forward.from || !e.from || forward.from === e.from) && text.includes(e.flat))
+  let rest = flat(forwardBody(forward.text))
+  let sender = false
+  for (const e of earlier) {
+    if (e.flat.length < SAME_MIN || !rest.includes(e.flat)) continue
+    rest = rest.split(e.flat).join(' ')
+    if (!forward.from || !e.from || forward.from === e.from) sender = true
+  }
+  return sender && flat(rest).length <= SAME_SLACK
 }
 
 /**

@@ -1194,6 +1194,24 @@ function linkify(text) {
   return out + esc(text.slice(at))
 }
 
+const MARKER_LINE_MAX = 200
+// How a reply's attribution line ends ("On Mon, Ann <a@x> wrote:"): English, German, French, Spanish and Russian
+// (Thunderbird's "пишет:", Mail.ru's and others' "написал(а):"). Compared as plain endings, no pattern: the line is the
+// sender's text and can be long.
+const ATTRIBUTION_ENDS = ['wrote:', 'schrieb:', 'a écrit:', 'a écrit :', 'escribió:', 'написал(а):', 'написал:', 'написала:', 'пишет:']
+function isAttribution(line) {
+  const all = String(line)
+  const s = all.slice(-80).trimEnd().toLowerCase()
+  if (ATTRIBUTION_ENDS.some((e) => s.endsWith(e))) return true
+  // Gmail in Russian and German names the sender's address last, with no verb after it: "пн, 11 авг. 2025 г. в 16:20,
+  // Иван <ivan@example.com>:", "Am Mo., 11. Aug. 2025 um 16:20 Uhr schrieb Ivan <ivan@example.com>:". Any line right
+  // before the quote ending in an address and a colon reads as one.
+  if (s.endsWith('>:') && s.includes('@')) return true
+  // German with the name only: "Am 11.08.2025 schrieb Ivan Petrov:".
+  const head = all.slice(0, 300).trimStart().toLowerCase()
+  return head.startsWith('am ') && head.includes(' schrieb ') && s.endsWith(':')
+}
+
 function paragraphs(text) {
   const t = String(text).trim()
   if (!t) return ''
@@ -1216,7 +1234,10 @@ function textToHtml(text, o = {}) {
   const lines = t.split('\n')
   let q = -1
   const ORIG = /^\s*-{2,}\s*(original message|forwarded message)\s*-{2,}\s*$/i
-  const orig = lines.findIndex((l) => ORIG.test(l))
+  // Gmail's forward marker in the three known languages (GMAIL_FORWARD, as on the HTML path), tested on a line cut to
+  // MARKER_LINE_MAX: a marker is short, and nothing long reaches a pattern.
+  const fwdLine = (l) => l.length <= MARKER_LINE_MAX && GMAIL_FORWARD.test(l.replace(/\s+/g, ' ').trim())
+  const orig = lines.findIndex((l) => ORIG.test(l) || fwdLine(l))
   for (let k = lines.length - 1; k >= 0; k--) {
     const l = lines[k]
     if (/^\s*>/.test(l)) q = k
@@ -1226,12 +1247,13 @@ function textToHtml(text, o = {}) {
     // The attribution line(s) right before the quote: "On Mon, Ann <a@x> wrote:" (wrapped onto two lines at most).
     let k = q - 1
     while (k >= 0 && !lines[k].trim()) k--
-    if (k >= 0 && /wrote:\s*$|schrieb:\s*$|a écrit\s*:\s*$|escribió:\s*$/i.test(lines[k])) q = k > 0 && /^on\s/i.test(lines[k - 1]) && !/^on\s/i.test(lines[k]) ? k - 1 : k
+    if (k >= 0 && isAttribution(lines[k])) q = k > 0 && /^on\s/i.test(lines[k - 1]) && !/^on\s/i.test(lines[k]) ? k - 1 : k
   }
   let forward = false
   if (orig >= 0 && (q < 0 || orig < q)) {
     q = orig
-    forward = /forwarded/i.test(ORIG.exec(lines[orig])[1]) || o.forward === true
+    const m = ORIG.exec(lines[orig])
+    forward = m ? /forwarded/i.test(m[1]) || o.forward === true : true
   } else if (q > 0 && /^\s*>/.test(lines[q])) {
     // No attribution line ("On … wrote:" moved q onto it): a reply quoting a forward stays a quote.
     const first = lines.slice(q).find((l) => /^\s*>/.test(l) && l.replace(/^\s*>/, '').trim())
