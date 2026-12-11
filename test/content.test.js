@@ -309,6 +309,19 @@ test('forwards: a forward of a message the thread already has (the person\'s "Fw
   const fy = ry.parts.filter((p) => p.forwarded)
   assert.equal(fy.length, 1, 'the forward of Y is kept')
   assert.match(fy[0].text, /the move is now on Monday/)
+  // Short news under the repeat is still news: kept, whatever its length.
+  for (const news of ['No. Cancelled.', 'CORRECTION: it moved to Tuesday, ignore Friday.']) {
+    const body = '<p>' + news + '</p>' + xHtml
+    const nf = message('m3', { html: s.html.replace(xHtml, body), from: 'Alice Example <alice@example.com>', subject: 'Fwd: Sample subject', at: 9000 })
+    const kept = C.contentParts([x, nf]).parts.filter((p) => p.forwarded)
+    assert.equal(kept.length, 1, news)
+    assert.ok(kept[0].text.includes(news), news)
+  }
+  // Only an attribution, a sign-off and punctuation besides the repeat: nothing new, dropped.
+  for (const extra of ['<p>On Mon, Aug 11, 2025 at 4:20 PM Sample Sender &lt;bob@example.com&gt; wrote:</p>', '<p>--</p><p>Sent from my iPhone</p>', '<p>---</p>']) {
+    const nf = message('m3', { html: s.html.replace(xHtml, xHtml + extra), from: 'Alice Example <alice@example.com>', subject: 'Fwd: Sample subject', at: 9000 })
+    assert.equal(C.contentParts([x, nf]).parts.filter((p) => p.forwarded).length, 0, extra)
+  }
   // A forward first, its original after it (not this case): both go.
   assert.equal(C.contentParts([fwd, x]).parts.filter((p) => p.forwarded).length, 1)
 })
